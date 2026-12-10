@@ -29,6 +29,23 @@ set_discord_rpc() {
   ' "$CONFIG" "$1"
 }
 
+# bootout returns before the old agent has exited; wait so bootstrap doesn't fail with EIO
+stop_agent() {
+  launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
+  for _ in $(seq 1 50); do
+    launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1 || return 0
+    sleep 0.2
+  done
+}
+
+start_agent() {
+  for _ in 1 2 3 4 5; do
+    launchctl bootstrap "$DOMAIN" "$PLIST" 2>/dev/null && return 0
+    sleep 1
+  done
+  die "launchd would not start the bridge. Try: launchctl bootstrap $DOMAIN $PLIST"
+}
+
 restart_daemon() {
   if command -v claude-presence >/dev/null 2>&1; then
     claude-presence stop >/dev/null 2>&1 || true
@@ -43,7 +60,7 @@ command -v node >/dev/null 2>&1 || die "Node.js not found. Install the daemon fi
 
 if [ "${1:-}" = "--uninstall" ]; then
   say "Removing the bridge"
-  launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
+  stop_agent
   rm -f "$PLIST"
   rm -rf "$DEST"
   rm -f "$HOME/.claude-presence/social-token.json"
@@ -64,7 +81,7 @@ actual="$(shasum -a 256 "$tmp/$ASSET" | awk '{print $1}')"
 [ "$expected" = "$actual" ] || die "Checksum mismatch. Not installing."
 
 say "Installing to $DEST"
-launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
+stop_agent
 mkdir -p "$DEST"
 tar -xzf "$tmp/$ASSET" -C "$DEST"
 xattr -dr com.apple.quarantine "$DEST" 2>/dev/null || true
@@ -88,7 +105,7 @@ cat > "$PLIST" <<PL
 </dict>
 </plist>
 PL
-launchctl bootstrap "$DOMAIN" "$PLIST"
+start_agent
 restart_daemon
 
 if [ -f "$HOME/.claude-presence/social-token.json" ]; then

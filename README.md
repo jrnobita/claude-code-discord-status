@@ -69,16 +69,28 @@ claude-presence setup
 
 `social/` holds an optional bridge that sends the card through the [Discord Social SDK](https://discord.com/developers/docs/discord-social-sdk/overview) over its own connection to Discord, so the card stays on your profile with the Discord desktop app closed. The daemon still builds the card; the bridge polls `GET /presence` and forwards it.
 
-1. Create an application at [discord.com/developers/applications](https://discord.com/developers/applications). Its name becomes the card's top line.
-2. **OAuth2**: add the redirect `http://127.0.0.1/callback` and turn on **Public Client**.
-3. **Games > Social SDK > Getting Started**: submit the form, then download the C++ SDK from **Downloads**. The SDK is under Discord's terms, so it is not in this repo.
-4. **Rich Presence > Art Assets**: upload `assets/discord/png/*.png` (their file names are the keys).
-5. Unzip so that `social/discord_social_sdk/include/discordpp.h` exists, then:
+**Install (macOS 12+, Apple Silicon or Intel).** After installing the daemon above, run:
 
 ```bash
-social/install.sh <your-application-id>
-claude-presence stop && claude-presence start
+curl -fsSL https://raw.githubusercontent.com/jrnobita/claude-code-discord-status/main/social/get.sh | bash
 ```
+
+It downloads the ready-built bridge from [Releases](https://github.com/jrnobita/claude-code-discord-status/releases), checks its SHA-256, and installs it. You don't need the SDK, a Discord developer app or build tools. Discord asks you once to connect "Claude Code": click **Authorize**. To remove it:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/jrnobita/claude-code-discord-status/main/social/get.sh | bash -s -- --uninstall
+```
+
+The release bundles Discord's signed Social SDK library, distributed as part of this app under the [Discord Social SDK Terms](https://support-dev.discord.com/hc/en-us/articles/30225844245271-Discord-Social-SDK-Terms) (section 2a). The raw SDK is not in this repo, because the terms don't allow sharing it on its own.
+
+<details>
+<summary>Build it yourself (Linux, or your own Discord app)</summary>
+
+1. Download the C++ Social SDK from your app's page on [discord.com/developers/applications](https://discord.com/developers/applications) (**Games > Social SDK > Downloads**, after submitting the Getting Started form).
+2. Unzip it so that `social/discord_social_sdk/include/discordpp.h` exists.
+3. Run `social/install.sh`. To use your own app instead of the project's "Claude Code" app, run `social/install.sh <your-application-id>`. That app needs the OAuth2 redirect `http://127.0.0.1/callback` with **Public Client** on.
+
+</details>
 
 On first run it asks you to authorize once, in the Discord app or your browser. Tokens are saved to `~/.claude-presence/social-token.json` (mode 600) and refreshed automatically. On macOS it runs as a login agent (`com.claude-presence.social`) and logs to `~/.claude-presence/social.log`. `--login` re-authorizes; `--logout` deletes the saved tokens.
 
