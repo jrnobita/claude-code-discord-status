@@ -17,6 +17,7 @@ describe('loadConfig', () => {
     delete process.env.CLAUDE_PRESENCE_PORT;
     delete process.env.CLAUDE_PRESENCE_UPDATE_CHECK;
     delete process.env.CLAUDE_PRESENCE_PRESET;
+    delete process.env.CLAUDE_PRESENCE_DISCORD_RPC;
     // Clean old env vars
     delete process.env.CLAUDE_DISCORD_CLIENT_ID;
     delete process.env.CLAUDE_DISCORD_PORT;
@@ -163,5 +164,23 @@ describe('loadConfig', () => {
 
     const config = await loadConfig();
     expect(config.discordClientId).toBe('new-id');
+  });
+
+  it('uses desktop RPC by default', async () => {
+    vi.mocked(existsSync).mockReturnValue(false);
+    expect((await loadConfig()).discordRpc).toBe(true);
+  });
+
+  it('turns desktop RPC off from the config file', async () => {
+    vi.mocked(existsSync).mockReturnValue(true);
+    vi.mocked(readFileSync).mockReturnValue(JSON.stringify({ discordRpc: false }));
+    expect((await loadConfig()).discordRpc).toBe(false);
+  });
+
+  it('lets CLAUDE_PRESENCE_DISCORD_RPC override the file', async () => {
+    vi.mocked(existsSync).mockReturnValue(true);
+    vi.mocked(readFileSync).mockReturnValue(JSON.stringify({ discordRpc: true }));
+    process.env.CLAUDE_PRESENCE_DISCORD_RPC = '0';
+    expect((await loadConfig()).discordRpc).toBe(false);
   });
 });

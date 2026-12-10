@@ -99,6 +99,8 @@ export interface AppConfig {
   updateCheck: boolean;
   preset: string;
   display: DisplayMode;
+  /** Send the card to the Discord desktop app over local RPC (off when the Social SDK bridge does it) */
+  discordRpc: boolean;
 }
 
 export interface HealthResponse {

@@ -4,3 +4,5 @@ node_modules/
 .claude-discord-status/
 *.tsbuildinfo
 coverage/
+social/discord_social_sdk/
+social/build/

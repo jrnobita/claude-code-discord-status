@@ -134,6 +134,13 @@ All endpoints on `127.0.0.1:{port}`:
 - `src/daemon/account-usage.ts` — all-time tokens = `~/.claude/stats-cache.json` modelUsage + transcript entries after `lastComputedDate` (counted per entry, like /stats)
 - `display: "classic"` restores the preset-based resolver
 
+### Social SDK bridge (`social/`, optional)
+
+- `social/claude-presence-social.cpp`: C++20, no dependencies besides the Discord Social SDK (not committed, gitignored). It polls `GET /presence` every 2s and sends changes with `UpdateRichPresence`. OAuth tokens live in `~/.claude-presence/social-token.json`.
+- The SDK counts text limits in UTF-8 bytes (2..128); `fitField()` clamps them.
+- `social/build.sh` builds it, and `social/install.sh <app-id>` installs it plus a launchd agent and sets `discordRpc: false`.
+- `discordRpc` (config, or env `CLAUDE_PRESENCE_DISCORD_RPC=0`) turns off the daemon's desktop RPC connection.
+
 ### Config Precedence
 
 Environment variables > config file > defaults:

@@ -18,6 +18,7 @@ interface ConfigFile {
   updateCheck?: boolean;
   preset?: string;
   display?: string;
+  discordRpc?: boolean;
 }
 
 function parseDisplay(value: string | undefined): DisplayMode | undefined {
@@ -65,5 +66,9 @@ export function loadConfig(): AppConfig {
       parseDisplay(process.env.CLAUDE_PRESENCE_DISPLAY) ??
       parseDisplay(fileConfig.display) ??
       'live',
+    discordRpc:
+      process.env.CLAUDE_PRESENCE_DISCORD_RPC !== undefined
+        ? process.env.CLAUDE_PRESENCE_DISCORD_RPC !== '0'
+        : (fileConfig.discordRpc ?? true),
   };
 }

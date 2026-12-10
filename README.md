@@ -58,6 +58,25 @@ claude-presence setup
 
 `GET http://127.0.0.1:19452/presence` returns the exact card the daemon last sent to Discord.
 
+### Without the Discord app open (Social SDK bridge)
+
+`social/` holds an optional bridge that sends the card through the [Discord Social SDK](https://discord.com/developers/docs/discord-social-sdk/overview) over its own connection to Discord, so the card stays on your profile with the Discord desktop app closed. The daemon still builds the card; the bridge polls `GET /presence` and forwards it.
+
+1. Create an application at [discord.com/developers/applications](https://discord.com/developers/applications). Its name becomes the card's top line.
+2. **OAuth2**: add the redirect `http://127.0.0.1/callback` and turn on **Public Client**.
+3. **Games > Social SDK > Getting Started**: submit the form, then download the C++ SDK from **Downloads**. The SDK is under Discord's terms, so it is not in this repo.
+4. **Rich Presence > Art Assets**: upload `assets/discord/png/*.png` (their file names are the keys).
+5. Unzip so that `social/discord_social_sdk/include/discordpp.h` exists, then:
+
+```bash
+social/install.sh <your-application-id>
+claude-presence stop && claude-presence start
+```
+
+On first run it asks you to authorize once, in the Discord app or your browser. Tokens are saved to `~/.claude-presence/social-token.json` (mode 600) and refreshed automatically. On macOS it runs as a login agent (`com.claude-presence.social`) and logs to `~/.claude-presence/social.log`. `--login` re-authorizes; `--logout` deletes the saved tokens.
+
+The install sets `"discordRpc": false`, so the daemon stops sending to the desktop app and you get one card.
+
 ## Preview
 
 <p align="center">

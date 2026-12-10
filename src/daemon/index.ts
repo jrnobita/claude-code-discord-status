@@ -154,6 +154,12 @@ server.listen(config.daemonPort, '127.0.0.1', () => {
   console.log(`Daemon listening on http://127.0.0.1:${config.daemonPort}`);
 });
 
-discord.connect().catch((err) => {
-  console.error('Initial Discord connection failed:', err);
-});
+if (config.discordRpc) {
+  discord.connect().catch((err) => {
+    console.error('Initial Discord connection failed:', err);
+  });
+} else {
+  console.log(
+    'Discord desktop RPC disabled (discordRpc: false); the Social SDK bridge sends the card',
+  );
+}
