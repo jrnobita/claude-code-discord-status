@@ -139,7 +139,8 @@ All endpoints on `127.0.0.1:{port}`:
 - `social/claude-presence-social.cpp`: C++20, no dependencies besides the Discord Social SDK (not committed, gitignored). It polls `GET /presence` every 2s and sends changes with `UpdateRichPresence`. OAuth tokens live in `~/.claude-presence/social-token.json`.
 - The SDK counts text limits in UTF-8 bytes (2..128); `fitField()` clamps them.
 - `social/build.sh` builds it (universal arm64+x86_64 on macOS, min 12.0), and `social/install.sh [app-id]` installs it plus a launchd agent and sets `discordRpc: false`. The app id defaults to the project's "Claude Code" app (`kDefaultAppId`).
-- Releases: `social/get.sh` is the one-line installer; it pulls `claude-presence-social-macos.tar.gz` (+ `.sha256`) from the latest GitHub release. The tarball holds the binary, `libdiscord_partner_sdk.dylib` and Discord's license notices. Never commit the SDK itself.
+- Windows: same source behind `#ifdef _WIN32` (Winsock, `USERPROFILE`, GUI subsystem with output to `social.log`, single-instance mutex). `social/build-windows.sh` cross-compiles x64 + ARM64 with Zig. Not yet tested on real Windows.
+- Releases: `social/get.sh` (macOS) and `social/get.ps1` (Windows) are the one-line installers; they pull `claude-presence-social-macos.tar.gz` / `claude-presence-social-windows-{x64,arm64}.zip` (+ `.sha256`) from the latest GitHub release. Each archive holds the binary, `libdiscord_partner_sdk.dylib` and Discord's license notices. Never commit the SDK itself.
 - `discordRpc` (config, or env `CLAUDE_PRESENCE_DISCORD_RPC=0`) turns off the daemon's desktop RPC connection.
 
 ### Config Precedence

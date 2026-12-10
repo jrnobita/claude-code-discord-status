@@ -69,10 +69,18 @@ claude-presence setup
 
 `social/` holds an optional bridge that sends the card through the [Discord Social SDK](https://discord.com/developers/docs/discord-social-sdk/overview) over its own connection to Discord, so the card stays on your profile with the Discord desktop app closed. The daemon still builds the card; the bridge polls `GET /presence` and forwards it.
 
-**Install (macOS 12+, Apple Silicon or Intel).** After installing the daemon above, run:
+Install the daemon above first, then run the one-liner for your system.
+
+**macOS 12+** (Apple Silicon or Intel):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/jrnobita/claude-code-discord-status/main/social/get.sh | bash
+```
+
+**Windows 10/11** (x64 or ARM64), in PowerShell. Not yet tested on a real Windows PC, so please open an issue if it fails:
+
+```powershell
+irm https://raw.githubusercontent.com/jrnobita/claude-code-discord-status/main/social/get.ps1 | iex
 ```
 
 It downloads the ready-built bridge from [Releases](https://github.com/jrnobita/claude-code-discord-status/releases), checks its SHA-256, and installs it. You don't need the SDK, a Discord developer app or build tools. Discord asks you once to connect "Claude Code": click **Authorize**. To remove it:
@@ -81,14 +89,21 @@ It downloads the ready-built bridge from [Releases](https://github.com/jrnobita/
 curl -fsSL https://raw.githubusercontent.com/jrnobita/claude-code-discord-status/main/social/get.sh | bash -s -- --uninstall
 ```
 
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/jrnobita/claude-code-discord-status/main/social/get.ps1))) -Uninstall
+```
+
+On Windows the bridge runs without a window, starts at login (from the `HKCU\...\Run` registry key) and logs to `%USERPROFILE%\.claude-presence\social.log`.
+
 The release bundles Discord's signed Social SDK library, distributed as part of this app under the [Discord Social SDK Terms](https://support-dev.discord.com/hc/en-us/articles/30225844245271-Discord-Social-SDK-Terms) (section 2a). The raw SDK is not in this repo, because the terms don't allow sharing it on its own.
 
 <details>
-<summary>Build it yourself (Linux, or your own Discord app)</summary>
+<summary>Build it yourself (Linux, Windows builds, or your own Discord app)</summary>
 
 1. Download the C++ Social SDK from your app's page on [discord.com/developers/applications](https://discord.com/developers/applications) (**Games > Social SDK > Downloads**, after submitting the Getting Started form).
 2. Unzip it so that `social/discord_social_sdk/include/discordpp.h` exists.
-3. Run `social/install.sh`. To use your own app instead of the project's "Claude Code" app, run `social/install.sh <your-application-id>`. That app needs the OAuth2 redirect `http://127.0.0.1/callback` with **Public Client** on.
+3. Run `social/install.sh`. For Windows, unzip the SDK's Windows `.lib` and `.dll` files too, then run `brew install zig && social/build-windows.sh` to cross-compile the x64 and ARM64 builds into `social/build/windows-*`.
+4. To use your own app instead of the project's "Claude Code" app, run `social/install.sh <your-application-id>`. That app needs the OAuth2 redirect `http://127.0.0.1/callback` with **Public Client** on.
 
 </details>
 
