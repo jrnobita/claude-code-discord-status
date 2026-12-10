@@ -1,7 +1,7 @@
 // claude-presence-social — mirrors the daemon's live card to your Discord profile
 // through the Discord Social SDK, so the Discord desktop app doesn't need to be open.
 //
-// The daemon still builds the card (title, tokens, steps). This program:
+// The daemon still builds the card (title, tasks, steps, agents). This program:
 //   1. authorizes your Discord account once (browser OAuth), saving tokens to
 //      ~/.claude-presence/social-token.json (mode 600) and refreshing them,
 //   2. connects to Discord through the Social SDK,
@@ -19,11 +19,23 @@
 #define DISCORDPP_IMPLEMENTATION
 #include "discordpp.h"
 
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+#include <direct.h>
+#include <cstdio>
+using socket_t = SOCKET;
+#else
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
+using socket_t = int;
+#endif
 
 #include <atomic>
 #include <chrono>
@@ -55,8 +67,20 @@ void log(const std::string& msg) {
 }
 
 std::string homeDir() {
+#ifdef _WIN32
+  const char* h = std::getenv("USERPROFILE");
+#else
   const char* h = std::getenv("HOME");
+#endif
   return h ? h : ".";
+}
+
+void closeSocket(socket_t fd) {
+#ifdef _WIN32
+  closesocket(fd);
+#else
+  close(fd);
+#endif
 }
 
 std::string configDir() { return homeDir() + "/.claude-presence"; }
@@ -329,47 +353,64 @@ std::optional<Tokens> loadTokens() {
 }
 
 void saveTokens(const Tokens& t) {
+#ifdef _WIN32
+  _mkdir(configDir().c_str());  // the profile folder is already private to the user
+#else
   mkdir(configDir().c_str(), 0700);
+#endif
   std::string tmp = tokenPath() + ".tmp";
   {
     std::ofstream out(tmp, std::ios::trunc);
     out << "{\"accessToken\":\"" << jsonEscape(t.access) << "\",\"refreshToken\":\""
         << jsonEscape(t.refresh) << "\",\"expiresAt\":" << t.expiresAt << "}\n";
   }
+#ifdef _WIN32
+  // rename() won't replace an existing file on Windows
+  MoveFileExA(tmp.c_str(), tokenPath().c_str(), MOVEFILE_REPLACE_EXISTING);
+#else
   chmod(tmp.c_str(), 0600);
   std::rename(tmp.c_str(), tokenPath().c_str());
+#endif
 }
 
 // ---------------------------------------------------------------------------
 // Tiny HTTP GET to the local daemon
 
 std::optional<std::string> httpGet(int port, const std::string& path) {
-  int fd = socket(AF_INET, SOCK_STREAM, 0);
+  socket_t fd = socket(AF_INET, SOCK_STREAM, 0);
+#ifdef _WIN32
+  if (fd == INVALID_SOCKET) return std::nullopt;
+  DWORD tv = 2000;
+  setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&tv), sizeof tv);
+  setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&tv), sizeof tv);
+#else
   if (fd < 0) return std::nullopt;
   timeval tv{2, 0};
   setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
   setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+#endif
 
   sockaddr_in addr{};
   addr.sin_family = AF_INET;
   addr.sin_port = htons(static_cast<uint16_t>(port));
   inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
   if (connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof addr) != 0) {
-    close(fd);
+    closeSocket(fd);
     return std::nullopt;
   }
 
   std::string req = "GET " + path + " HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
-  if (send(fd, req.data(), req.size(), 0) < 0) {
-    close(fd);
+  if (send(fd, req.data(), static_cast<int>(req.size()), 0) < 0) {
+    closeSocket(fd);
     return std::nullopt;
   }
 
   std::string resp;
   char buf[4096];
-  ssize_t n;
-  while ((n = recv(fd, buf, sizeof buf, 0)) > 0) resp.append(buf, static_cast<size_t>(n));
-  close(fd);
+  int n;
+  while ((n = static_cast<int>(recv(fd, buf, sizeof buf, 0))) > 0)
+    resp.append(buf, static_cast<size_t>(n));
+  closeSocket(fd);
 
   auto headerEnd = resp.find("\r\n\r\n");
   if (headerEnd == std::string::npos || resp.find(" 200 ") > headerEnd) return std::nullopt;
@@ -625,7 +666,31 @@ class Bridge {
 
 }  // namespace
 
+#ifdef _WIN32
+// Windows build runs without a console window (GUI subsystem), so set up what launchd
+// does on macOS: send output to ~/.claude-presence/social.log and allow one copy only.
+bool windowsSetup() {
+  static HANDLE mutex = CreateMutexA(nullptr, TRUE, "Local\\claude-presence-social");
+  if (GetLastError() == ERROR_ALREADY_EXISTS) return false;
+  HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+  if (out == nullptr || out == INVALID_HANDLE_VALUE) {
+    _mkdir(configDir().c_str());
+    std::string logPath = configDir() + "\\social.log";
+    if (std::ifstream in{logPath, std::ios::ate}; in && in.tellg() > 5 * 1024 * 1024)
+      std::remove(logPath.c_str());  // keep the log from growing forever
+    std::freopen(logPath.c_str(), "a", stdout);
+    std::freopen(logPath.c_str(), "a", stderr);
+  }
+  WSADATA wsa;
+  WSAStartup(MAKEWORD(2, 2), &wsa);
+  return true;
+}
+#endif
+
 int main(int argc, char** argv) {
+#ifdef _WIN32
+  if (!windowsSetup()) return 0;  // already running
+#endif
   bool forceLogin = false;
   for (int i = 1; i < argc; i++) {
     std::string arg = argv[i];
@@ -651,3 +716,7 @@ int main(int argc, char** argv) {
   Bridge bridge(cfg);
   return bridge.run(forceLogin);
 }
+
+#ifdef _WIN32
+int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) { return main(__argc, __argv); }
+#endif
