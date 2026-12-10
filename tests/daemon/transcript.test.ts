@@ -44,6 +44,55 @@ describe('TranscriptReader', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  function planCall(name: string, input: Record<string, unknown>): string {
+    return line({
+      type: 'assistant',
+      message: { content: [{ type: 'tool_use', id: `t${Math.random()}`, name, input }] },
+    });
+  }
+
+  it('follows the desktop app task list through items, advance, done and start', () => {
+    const reader = new TranscriptReader(path);
+    appendFileSync(
+      path,
+      planCall('mcp__ccd_turn__update_plan', {
+        items: [
+          { content: 'One', status: 'in_progress' },
+          { content: 'Two', status: 'pending' },
+          { content: 'Three', status: 'pending' },
+        ],
+      }),
+    );
+    reader.refresh();
+    expect(reader.plan().map((p) => p.status)).toEqual(['in_progress', 'pending', 'pending']);
+
+    appendFileSync(path, planCall('mcp__ccd_turn__update_plan', { advance: true }));
+    reader.refresh();
+    expect(reader.plan().map((p) => p.status)).toEqual(['completed', 'in_progress', 'pending']);
+
+    appendFileSync(path, planCall('mcp__ccd_turn__update_plan', { done: [2], start: 3 }));
+    reader.refresh();
+    expect(reader.plan().map((p) => p.status)).toEqual(['completed', 'completed', 'in_progress']);
+  });
+
+  it('reads the CLI TodoWrite list, using the active form for the current task', () => {
+    appendFileSync(
+      path,
+      planCall('TodoWrite', {
+        todos: [
+          { content: 'Run tests', activeForm: 'Running tests', status: 'in_progress' },
+          { content: 'Fix lint', activeForm: 'Fixing lint', status: 'pending' },
+        ],
+      }),
+    );
+    const reader = new TranscriptReader(path);
+    reader.refresh();
+    expect(reader.plan()).toEqual([
+      { content: 'Running tests', status: 'in_progress' },
+      { content: 'Fix lint', status: 'pending' },
+    ]);
+  });
+
   it('reads the latest custom title', () => {
     appendFileSync(path, line({ type: 'custom-title', customTitle: 'First' }));
     appendFileSync(path, line({ type: 'custom-title', customTitle: 'Second' }));

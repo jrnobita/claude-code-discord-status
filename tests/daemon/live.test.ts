@@ -5,10 +5,10 @@ import {
   runningSummary,
   formatTokens,
   currentView,
-  meter,
-  contextWindow,
+  listLine,
+  taskLine,
 } from '../../src/daemon/live.js';
-import type { RunningItem, Session } from '../../src/shared/types.js';
+import type { PlanItem, RunningItem, Session } from '../../src/shared/types.js';
 import { emptyActivityCounts } from '../../src/shared/types.js';
 
 const NOW = 1_700_000_000_000;
@@ -101,35 +101,32 @@ describe('describeToolStep', () => {
   });
 });
 
-// Views rotate on a 48s cycle: tokens [0,20s), step [20s,30s), agents [30s,38s), context [38s,48s)
-const CYCLE = 48_000;
+// Views rotate on a 46s cycle: task [0,12s) step [12,20) agents [20,30) processes [30,38) sessions [38,46)
+const CYCLE = 46_000;
 const BASE = Math.floor(NOW / CYCLE) * CYCLE;
-const AT_TOKENS = BASE + 1_000;
-const AT_STEP = BASE + 21_000;
-const AT_AGENTS = BASE + 31_000;
-const AT_CONTEXT = BASE + 39_000;
+const AT_TASK = BASE + 1_000;
+const AT_STEP = BASE + 13_000;
+const AT_AGENTS = BASE + 21_000;
+const AT_PROCESSES = BASE + 31_000;
+const AT_SESSIONS = BASE + 39_000;
 const ART =
   'https://raw.githubusercontent.com/jrnobita/claude-code-discord-status/main/assets/discord/live';
+const bytes = (s: string) => Buffer.byteLength(s, 'utf8');
+
+const PLAN: PlanItem[] = [
+  { content: 'Read the docs', status: 'completed' },
+  { content: 'Write the bridge', status: 'completed' },
+  { content: 'Wire art into daemon and bridge', status: 'in_progress' },
+  { content: 'Commit and push', status: 'pending' },
+];
 
 describe('currentView', () => {
-  it('rotates tokens → step → agents → context', () => {
-    expect(currentView(AT_TOKENS)).toBe('tokens');
+  it('rotates task → step → agents → processes → sessions', () => {
+    expect(currentView(AT_TASK)).toBe('task');
     expect(currentView(AT_STEP)).toBe('step');
     expect(currentView(AT_AGENTS)).toBe('agents');
-    expect(currentView(AT_CONTEXT)).toBe('context');
-  });
-});
-
-describe('meter', () => {
-  it('fills cells by fraction', () => {
-    expect(meter(0)).toBe('\u25b1'.repeat(10));
-    expect(meter(0.31)).toBe('\u25b0'.repeat(3) + '\u25b1'.repeat(7));
-    expect(meter(2)).toBe('\u25b0'.repeat(10));
-  });
-
-  it('assumes a 1M window once context passes 200k', () => {
-    expect(contextWindow(150_000)).toBe(200_000);
-    expect(contextWindow(265_000)).toBe(1_000_000);
+    expect(currentView(AT_PROCESSES)).toBe('processes');
+    expect(currentView(AT_SESSIONS)).toBe('sessions');
   });
 });
 
@@ -137,9 +134,45 @@ describe('formatTokens', () => {
   it('matches the /stats style', () => {
     expect(formatTokens(950)).toBe('950');
     expect(formatTokens(5_512)).toBe('5.5k');
-    expect(formatTokens(656_000)).toBe('656.0k');
-    expect(formatTokens(140_912_000)).toBe('140.9m');
     expect(formatTokens(22_930_000_000)).toBe('22.9b');
+  });
+});
+
+describe('taskLine', () => {
+  it('shows the task in progress and its position', () => {
+    expect(taskLine(PLAN)).toBe('Task 3/4 › Wire art into daemon and bridge');
+  });
+
+  it('falls back to the next pending task, then to all done', () => {
+    const waiting = PLAN.map((p) =>
+      p.status === 'in_progress' ? { ...p, status: 'pending' as const } : p,
+    );
+    expect(taskLine(waiting)).toBe('Task 3/4 › Wire art into daemon and bridge');
+    expect(taskLine(PLAN.map((p) => ({ ...p, status: 'completed' as const })))).toBe(
+      'All 4 tasks done ✓',
+    );
+    expect(taskLine([])).toBeNull();
+  });
+});
+
+describe('listLine', () => {
+  it('fits as many names as possible and counts the rest', () => {
+    const names = Array.from({ length: 20 }, (_, i) => `Agent number ${i + 1}`);
+    const line = listLine('20 agents', names)!;
+    expect(line.startsWith('20 agents › Agent number 1, Agent number 2')).toBe(true);
+    expect(line).toMatch(/ \+\d+ more$/);
+    expect(bytes(line)).toBeLessThanOrEqual(126);
+  });
+
+  it('lists everything when it fits', () => {
+    expect(listLine('2 agents', ['Explore', 'Review'])).toBe('2 agents › Explore, Review');
+    expect(listLine('0 agents', [])).toBeNull();
+  });
+
+  it('shortens a single very long name', () => {
+    const line = listLine('1 agent', ['x'.repeat(300)])!;
+    expect(line.endsWith('…')).toBe(true);
+    expect(bytes(line)).toBeLessThanOrEqual(126);
   });
 });
 
@@ -148,136 +181,110 @@ describe('resolveLivePresence', () => {
     expect(resolveLivePresence([], NOW)).toBeNull();
   });
 
-  it('shows the title on top and the total tokens burned below', () => {
-    const activity = resolveLivePresence([makeSession()], AT_TOKENS, {
-      accountTokens: 22_930_000_000,
-    })!;
-    expect(activity.details).toBe('Claude code Discord status');
-    expect(activity.state).toBe('Total Tokens Burned: 22.9b (+10.5m)');
-    expect(activity.statusDisplayType).toBe(2);
+  it('shows the title on top and the current task below', () => {
+    const activity = resolveLivePresence([makeSession({ plan: PLAN })], AT_TASK)!;
     expect(activity.name).toBe('Claude Code');
+    expect(activity.details).toBe('Claude code Discord status');
+    expect(activity.state).toBe('Task 3/4 › Wire art into daemon and bridge');
+    expect(activity.statusDisplayType).toBe(2);
     expect(activity.smallImageKey).toBe(`${ART}/badge.webp`);
+    expect(activity.smallImageText).toBe(
+      '2/4 tasks done · next: Wire art into daemon and bridge, Commit and push',
+    );
     expect(activity.buttons?.[0]?.url).toBe(
       'https://github.com/jrnobita/claude-code-discord-status',
     );
   });
 
-  it('picks animated art for the current activity', () => {
-    const coding = resolveLivePresence([makeSession({ smallImageKey: 'coding' })], AT_TOKENS)!;
-    expect(coding.largeImageKey).toBe(`${ART}/coding.webp`);
-    const idle = resolveLivePresence([makeSession({ status: 'idle' })], AT_TOKENS)!;
-    expect(idle.largeImageKey).toBe(`${ART}/idle.webp`);
-    const odd = resolveLivePresence([makeSession({ smallImageKey: 'nope' })], AT_TOKENS)!;
-    expect(odd.largeImageKey).toBe(`${ART}/thinking.webp`);
-  });
-
-  it('shows running agents by name, with agents art', () => {
-    const activity = resolveLivePresence(
-      [makeSession({ agents: [item('a1', 'Explore repo'), item('a2', 'Review diff')] })],
-      AT_AGENTS,
-    )!;
-    expect(activity.state).toBe('2 agents live \u203a Explore repo, Review diff');
-    expect(activity.largeImageKey).toBe(`${ART}/agents.webp`);
-
-    const none = resolveLivePresence([makeSession()], AT_AGENTS)!;
-    expect(none.state).toBe('\u203a Fork the repo and clone it');
+  it('never shows tokens or context', () => {
+    for (const at of [AT_TASK, AT_STEP, AT_AGENTS, AT_PROCESSES, AT_SESSIONS]) {
+      const a = resolveLivePresence([makeSession()], at)!;
+      expect(`${a.state} ${a.smallImageText} ${a.largeImageText}`).not.toMatch(/token|context/i);
+    }
   });
 
   it('times the card from the session start', () => {
-    const activity = resolveLivePresence([makeSession()], AT_TOKENS)!;
+    const activity = resolveLivePresence([makeSession()], AT_TASK)!;
     expect(activity.startTimestamp).toBe(makeSession().startedAt);
   });
 
-  it('falls back to session tokens while the all-time total is unknown', () => {
-    const activity = resolveLivePresence([makeSession()], AT_TOKENS, { accountTokens: null })!;
-    expect(activity.state).toBe('Tokens Burned: 10.5m this session');
-  });
-
-  it('rotates to the live step with agent and background counts', () => {
+  it('shows the live step with agent, process and session counts', () => {
     const activity = resolveLivePresence(
       [
         makeSession({
           agents: [item('a1', 'Explore repo'), item('a2', 'Review diff')],
-          backgroundTasks: [item('b1', 'npm test', 'shell')],
+          backgroundTasks: [item('a1', 'Explore repo'), item('b1', 'npm test', 'shell')],
         }),
+        makeSession({ sessionId: 's2', title: 'Other', lastActivityAt: NOW - 50_000 }),
       ],
       AT_STEP,
     )!;
-    expect(activity.state).toBe(
-      '\u203a Fork the repo and clo\u2026 \u00b7 2 agents \u00b7 1 background',
-    );
-    expect(activity.state.length).toBeLessThanOrEqual(50);
-    expect(activity.largeImageText).toBe(
-      'Agents: Explore repo, Review diff \u00b7 Background: npm test',
-    );
+    expect(activity.state).toBe('› Fork the repo and clone it · 2 agents · 1 process · +1 session');
+    expect(activity.largeImageText).toBe('Agents: Explore repo, Review diff · Processes: npm test');
   });
 
-  it('shortens a long step so the counts stay visible', () => {
+  it('shows running agents by name with agents art', () => {
     const activity = resolveLivePresence(
-      [makeSession({ details: 'x'.repeat(100), agents: [item('a', 'A')] })],
-      AT_STEP,
+      [makeSession({ agents: [item('a1', 'Explore repo'), item('a2', 'Review diff')] })],
+      AT_AGENTS,
     )!;
-    expect(activity.state.length).toBeLessThanOrEqual(50);
-    expect(activity.state.endsWith('1 agent')).toBe(true);
+    expect(activity.state).toBe('2 agents › Explore repo, Review diff');
+    expect(activity.largeImageKey).toBe(`${ART}/agents.webp`);
   });
 
-  it('rotates to context, counting what compaction dropped', () => {
-    const plain = resolveLivePresence([makeSession()], AT_CONTEXT)!;
-    expect(plain.state).toBe(`Context ${meter(0.265)} 27% \u00b7 265.0k`);
-
-    const compacted = resolveLivePresence(
+  it('shows background processes with terminal art', () => {
+    const activity = resolveLivePresence(
       [
         makeSession({
-          tokenStats: {
-            tokens: 1,
-            context: 265_000,
-            compactions: 2,
-            compactedTokens: 939_000,
-          },
+          backgroundTasks: [item('b1', 'npm test', 'shell'), item('b2', 'dev server', 'shell')],
         }),
       ],
-      AT_CONTEXT,
+      AT_PROCESSES,
     )!;
-    expect(compacted.state).toBe(
-      `Context ${meter(0.265)} 27% \u00b7 265.0k \u00b7 1.2m incl. compacted`,
-    );
+    expect(activity.state).toBe('2 processes › npm test, dev server');
+    expect(activity.largeImageKey).toBe(`${ART}/terminal.webp`);
+  });
+
+  it('lists every session, newest first', () => {
+    const current = makeSession({ sessionId: 'a', title: 'Current', lastActivityAt: NOW - 1_000 });
+    const b = makeSession({ sessionId: 'b', title: 'Second', lastActivityAt: NOW - 5_000 });
+    const c = makeSession({ sessionId: 'c', title: 'Third', lastActivityAt: NOW - 9_000 });
+    const activity = resolveLivePresence([c, current, b], AT_SESSIONS)!;
+    expect(activity.details).toBe('Current');
+    expect(activity.state).toBe('3 sessions › Current, Second, Third');
+    expect(activity.smallImageText).toBe('Sessions: Current · Second · Third');
   });
 
   it('falls back to the step when a view has nothing to show', () => {
-    const activity = resolveLivePresence([makeSession({ tokenStats: undefined })], AT_CONTEXT)!;
-    expect(activity.state).toBe('\u203a Fork the repo and clone it');
+    for (const at of [AT_TASK, AT_AGENTS, AT_PROCESSES, AT_SESSIONS]) {
+      expect(resolveLivePresence([makeSession()], at)!.state).toBe('› Fork the repo and clone it');
+    }
+  });
+
+  it('picks animated art for the current activity', () => {
+    const coding = resolveLivePresence([makeSession({ smallImageKey: 'coding' })], AT_STEP)!;
+    expect(coding.largeImageKey).toBe(`${ART}/coding.webp`);
+    const idle = resolveLivePresence([makeSession({ status: 'idle' })], AT_STEP)!;
+    expect(idle.largeImageKey).toBe(`${ART}/idle.webp`);
+    expect(idle.state).toBe('› Idle');
+    const odd = resolveLivePresence([makeSession({ smallImageKey: 'nope' })], AT_STEP)!;
+    expect(odd.largeImageKey).toBe(`${ART}/thinking.webp`);
   });
 
   it('falls back to the project name without a title', () => {
-    const activity = resolveLivePresence([makeSession({ title: null })], AT_TOKENS)!;
+    const activity = resolveLivePresence([makeSession({ title: null })], AT_TASK)!;
     expect(activity.details).toBe('my-app');
   });
 
-  it('shows the most recently active session and counts the others', () => {
-    const older = makeSession({ sessionId: 'old', title: 'Old one', lastActivityAt: NOW - 60_000 });
-    const newer = makeSession({ sessionId: 'new', title: 'New one', lastActivityAt: NOW - 1_000 });
-    const activity = resolveLivePresence([older, newer], AT_STEP)!;
-    expect(activity.details).toBe('New one');
-    expect(activity.state).toContain('+1 session');
-  });
-
   it('keeps fields within Discord limits', () => {
-    const activity = resolveLivePresence([makeSession({ title: 'y'.repeat(300) })], AT_TOKENS)!;
+    const many = Array.from({ length: 30 }, (_, i) => item(`a${i}`, `Agent with a long name ${i}`));
+    const activity = resolveLivePresence(
+      [makeSession({ title: 'y'.repeat(300), agents: many })],
+      AT_AGENTS,
+    )!;
     expect(activity.details.length).toBeLessThanOrEqual(128);
-  });
-
-  it('spells out every number in the small image hover text', () => {
-    const activity = resolveLivePresence([makeSession()], AT_TOKENS, {
-      accountTokens: 22_930_000_000,
-    })!;
-    expect(activity.smallImageText).toBe(
-      '22.9b tokens all-time \u00b7 10.5m this session \u00b7 context 265.0k',
-    );
-  });
-
-  it('shows Idle for idle sessions', () => {
-    const activity = resolveLivePresence([makeSession({ status: 'idle' })], AT_STEP)!;
-    expect(activity.state).toBe('\u203a Idle');
+    expect(bytes(activity.state)).toBeLessThanOrEqual(128);
+    expect(bytes(activity.largeImageText)).toBeLessThanOrEqual(128);
   });
 });
 
@@ -286,8 +293,9 @@ describe('runningSummary', () => {
     expect(runningSummary([], [])).toBeNull();
   });
 
-  it('lists a background agent once, under Agents', () => {
-    const agent = item('t1', 'Research');
-    expect(runningSummary([agent], [{ ...agent }])).toBe('Agents: Research');
+  it('lists agents and processes', () => {
+    expect(runningSummary([item('t1', 'Research')], [item('b', 'npm test', 'shell')])).toBe(
+      'Agents: Research · Processes: npm test',
+    );
   });
 });

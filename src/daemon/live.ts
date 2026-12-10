@@ -9,7 +9,7 @@
 // Hovering the big image lists running agents and background tasks; hovering
 // the small one spells out the token and context numbers.
 
-import type { DiscordActivity, RunningItem, Session, TokenStats } from '../shared/types.js';
+import type { DiscordActivity, PlanItem, RunningItem, Session } from '../shared/types.js';
 import {
   LARGE_IMAGE_TEXT,
   LIVE_ART_BASE,
@@ -163,12 +163,13 @@ function describeMcpTool(toolName: string): string {
   return `Using ${tool}`;
 }
 
-/** How long each view of the second line stays up, in ms. */
+/** How long each view of the second line stays up, in ms. Views with nothing to show are skipped. */
 export const ROTATION = [
-  { view: 'tokens', ms: 20_000 },
-  { view: 'step', ms: 10_000 },
-  { view: 'agents', ms: 8_000 },
-  { view: 'context', ms: 10_000 },
+  { view: 'task', ms: 12_000 },
+  { view: 'step', ms: 8_000 },
+  { view: 'agents', ms: 10_000 },
+  { view: 'processes', ms: 8_000 },
+  { view: 'sessions', ms: 8_000 },
 ] as const;
 
 type View = (typeof ROTATION)[number]['view'];
@@ -183,55 +184,74 @@ export function currentView(now: number): View {
   return ROTATION[0].view;
 }
 
-export interface LiveOptions {
-  /** Tokens burned across every local Claude Code session, if known */
-  accountTokens?: number | null;
-}
+/** Discord caps text at 128; the Social SDK counts UTF-8 bytes, so budget in bytes. */
+const MAX_BYTES = 126;
 
 /**
  * Build the live-feed card for the most recently active session.
  *
- *   Claude Code                                  app name
- *   Animation history video prompt               details: session title
- *   Total Tokens Burned: 22.9b (+10.5m)          state: rotates tokens → step → agents → context
- *   2:05:09                                      timer: since the session started
+ *   Claude Code                                    app name
+ *   Animation history video prompt                 details: session title
+ *   Task 3/6 › Wire art into daemon and bridge     state: rotates task → step → agents → processes → sessions
+ *   2:05:09                                        timer: since the session started
  *
- * The large image is animated art for the current activity (agents art while the
- * agents view is up); the small one is the Claude badge.
+ * Large image: animated art for the current activity. Hover it for every agent and
+ * process; hover the small badge for every session.
  */
 export function resolveLivePresence(
   sessions: Session[],
   now: number = Date.now(),
-  options: LiveOptions = {},
 ): DiscordActivity | null {
   const session = getMostRecentSession(sessions);
   if (!session) return null;
 
-  const title = session.title?.trim() || session.projectName || 'Claude Code';
+  const title = sessionTitle(session);
   const agents = session.agents ?? [];
-  const background = session.backgroundTasks ?? [];
-  const stats = session.tokenStats;
-  const others = sessions.length - 1;
+  const agentIds = new Set(agents.map((a) => a.id));
+  // Background agents show up in both lists; count them once, as agents
+  const processes = (session.backgroundTasks ?? []).filter((b) => !agentIds.has(b.id));
+  const others = sessions
+    .filter((s) => s !== session)
+    .sort((a, b) => b.lastActivityAt - a.lastActivityAt);
 
   const lines: Record<View, string | null> = {
-    step: stepLine(session, agents, background, others),
-    tokens: tokensLine(stats?.tokens, options.accountTokens),
-    agents: agentsLine(agents, background),
-    context: contextLine(stats),
+    task: taskLine(session.plan ?? []),
+    step: stepLine(session, agents, processes, others.length),
+    agents: listLine(
+      plural(agents.length, 'agent'),
+      agents.map((a) => a.label),
+    ),
+    processes: listLine(
+      plural(processes.length, 'process', 'processes'),
+      processes.map((p) => p.label),
+    ),
+    sessions:
+      others.length > 0
+        ? listLine(plural(others.length + 1, 'session'), [title, ...others.map(sessionTitle)])
+        : null,
   };
   const view = currentView(now);
   const shown: View = lines[view] ? view : 'step';
+  const art =
+    shown === 'agents'
+      ? 'agents'
+      : shown === 'processes'
+        ? 'terminal'
+        : shown === 'sessions'
+          ? 'claude'
+          : artMode(session);
 
   return {
     name: 'Claude Code',
     details: fit(title),
-    state: lines[shown] ?? stepLine(session, agents, background, others),
-    largeImageKey: artUrl(shown === 'agents' ? 'agents' : artMode(session)),
-    largeImageText: runningSummary(agents, background) ?? LARGE_IMAGE_TEXT,
+    state: lines[shown] ?? stepLine(session, agents, processes, others.length),
+    largeImageKey: artUrl(art),
+    largeImageText: runningSummary(agents, processes) ?? LARGE_IMAGE_TEXT,
     smallImageKey: `${LIVE_ART_BASE}/badge.webp`,
     smallImageText:
-      statsSummary(stats, options.accountTokens) ??
-      (session.smallImageText ? fit(session.smallImageText) : 'Claude Code'),
+      others.length > 0
+        ? listLine('Sessions', [title, ...others.map(sessionTitle)], ': ', ' \u00b7 ')!
+        : (planSummary(session.plan ?? []) ?? 'Claude Code'),
     startTimestamp: Math.min(session.startedAt, now),
     // Member list shows the session title instead of the app name
     statusDisplayType: 2,
@@ -239,39 +259,78 @@ export function resolveLivePresence(
   };
 }
 
+function sessionTitle(session: Session): string {
+  return session.title?.trim() || session.projectName || 'Claude Code';
+}
+
 function stepLine(
   session: Session,
   agents: RunningItem[],
-  background: RunningItem[],
+  processes: RunningItem[],
   others: number,
 ): string {
   const extras: string[] = [];
-  const bgOnly = background.filter((b) => !agents.some((a) => a.id === b.id));
   if (agents.length > 0) extras.push(plural(agents.length, 'agent'));
-  if (bgOnly.length > 0) extras.push(`${bgOnly.length} background`);
+  if (processes.length > 0) extras.push(plural(processes.length, 'process', 'processes'));
   if (others > 0) extras.push(`+${plural(others, 'session')}`);
   const step = session.status === 'idle' ? 'Idle' : session.details || 'Working';
   // Keep the counts visible: shorten the step, never the counts
   return withSuffix(
     `\u203a ${step}`,
     extras.join(' \u00b7 '),
-    extras.length > 0 ? 50 : MAX_FIELD_LENGTH,
+    extras.length > 0 ? 80 : MAX_FIELD_LENGTH,
   );
 }
 
-/** "6 agents live › Explore repo, Review diff" — null when nothing is running */
-function agentsLine(agents: RunningItem[], background: RunningItem[]): string | null {
-  const agentIds = new Set(agents.map((a) => a.id));
-  const bgOnly = background.filter((b) => !agentIds.has(b.id));
-  if (agents.length > 0) {
-    return fit(
-      `${plural(agents.length, 'agent')} live \u203a ${agents.map((a) => a.label).join(', ')}`,
-    );
+/** "Task 3/6 › Wire art into daemon and bridge" — null without a task list */
+export function taskLine(plan: PlanItem[]): string | null {
+  if (plan.length === 0) return null;
+  const done = plan.filter((p) => p.status === 'completed').length;
+  const idx = plan.findIndex((p) => p.status === 'in_progress');
+  if (idx >= 0) return fitBytes(`Task ${idx + 1}/${plan.length} \u203a ${plan[idx]!.content}`);
+  if (done === plan.length) return fitBytes(`All ${plan.length} tasks done \u2713`);
+  const next = plan.findIndex((p) => p.status === 'pending');
+  return fitBytes(`Task ${next + 1}/${plan.length} \u203a ${plan[next]!.content}`);
+}
+
+/** "3/6 done · now: …" for the badge hover when there is only one session */
+function planSummary(plan: PlanItem[]): string | null {
+  if (plan.length === 0) return null;
+  const done = plan.filter((p) => p.status === 'completed').length;
+  const rest = plan.filter((p) => p.status !== 'completed').map((p) => p.content);
+  return listLine(`${done}/${plan.length} tasks done`, rest, ' \u00b7 next: ', ', ');
+}
+
+/**
+ * "6 agents › Explore repo, Review diff, web-fetch +3 more" — fits as many names as
+ * Discord allows, then counts the rest. Null for an empty list.
+ */
+export function listLine(
+  head: string,
+  names: string[],
+  sep = ' \u203a ',
+  join = ', ',
+  maxBytes = MAX_BYTES,
+): string | null {
+  const clean = names.map((n) => n.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  if (clean.length === 0) return null;
+  let out = head + sep;
+  for (let i = 0; i < clean.length; i++) {
+    const piece = (i > 0 ? join : '') + clean[i];
+    const left = clean.length - i - 1;
+    const more = left > 0 ? ` +${left} more` : '';
+    if (bytes(out + piece + more) <= maxBytes) {
+      out += piece;
+      continue;
+    }
+    if (i === 0) {
+      // Not even the first name fits: shorten it
+      const room = Math.max(4, maxBytes - bytes(out + more) - 3);
+      return out + cutBytes(clean[0]!, room) + '\u2026' + more;
+    }
+    return out + ` +${clean.length - i} more`;
   }
-  if (bgOnly.length > 0) {
-    return fit(`${bgOnly.length} in background \u203a ${bgOnly.map((b) => b.label).join(', ')}`);
-  }
-  return null;
+  return out;
 }
 
 /** Which animated art fits the session right now */
@@ -285,53 +344,23 @@ function artUrl(mode: string): string {
   return `${LIVE_ART_BASE}/${mode}.webp`;
 }
 
-/** ▰▰▰▱▱▱▱▱▱▱ — share of the context window in use */
-export function meter(fraction: number, cells = 10): string {
-  const filled = Math.min(cells, Math.max(0, Math.round(fraction * cells)));
-  return '\u25b0'.repeat(filled) + '\u25b1'.repeat(cells - filled);
+function bytes(s: string): number {
+  return Buffer.byteLength(s, 'utf8');
 }
 
-/** Sessions past 200k must be on a 1M-context model */
-export function contextWindow(context: number): number {
-  return context > 200_000 ? 1_000_000 : 200_000;
-}
-
-function tokensLine(
-  session: number | undefined,
-  account: number | null | undefined,
-): string | null {
-  if (account) {
-    return fit(`Total Tokens Burned: ${formatTokens(account)} (+${formatTokens(session ?? 0)})`);
+/** Cut to at most n UTF-8 bytes without splitting a character */
+function cutBytes(s: string, n: number): string {
+  let out = '';
+  for (const ch of s) {
+    if (bytes(out + ch) > n) break;
+    out += ch;
   }
-  if (session) return fit(`Tokens Burned: ${formatTokens(session)} this session`);
-  return null;
+  return out.trimEnd();
 }
 
-function contextLine(stats: TokenStats | undefined): string | null {
-  if (!stats || stats.context <= 0) return null;
-  const fraction = stats.context / contextWindow(stats.context);
-  const now = `Context ${meter(fraction)} ${Math.round(fraction * 100)}% \u00b7 ${formatTokens(stats.context)}`;
-  if (stats.compactions === 0) return fit(now);
-  const total = stats.context + stats.compactedTokens;
-  return fit(`${now} \u00b7 ${formatTokens(total)} incl. compacted`);
-}
-
-/** Hover text for the small image: every number, spelled out. */
-export function statsSummary(
-  stats: TokenStats | undefined,
-  account: number | null | undefined,
-): string | null {
-  const parts: string[] = [];
-  if (account) parts.push(`${formatTokens(account)} tokens all-time`);
-  if (stats?.tokens) parts.push(`${formatTokens(stats.tokens)} this session`);
-  if (stats?.context) {
-    parts.push(
-      stats.compactions > 0
-        ? `context ${formatTokens(stats.context)} (${formatTokens(stats.context + stats.compactedTokens)} with compacted)`
-        : `context ${formatTokens(stats.context)}`,
-    );
-  }
-  return parts.length > 0 ? fit(parts.join(' \u00b7 ')) : null;
+function fitBytes(s: string): string {
+  const v = s.replace(/\s+/g, ' ').trim();
+  return bytes(v) <= MAX_BYTES ? v : cutBytes(v, MAX_BYTES - 3) + '\u2026';
 }
 
 /** Same style as /stats: 950 → "950", 5_512 → "5.5k", 140_912_000 → "140.9m", 22.9e9 → "22.9b" */
@@ -343,17 +372,29 @@ export function formatTokens(n: number): string {
   return (v / 1_000_000_000).toFixed(1) + 'b';
 }
 
-/** Hover text for the large image, e.g. "Agents: Explore repo, Review diff · Background: npm test" */
-export function runningSummary(agents: RunningItem[], background: RunningItem[]): string | null {
-  // Background agents show up in both lists — list them once, under Agents.
-  const agentIds = new Set(agents.map((a) => a.id));
-  const bgOnly = background.filter((b) => !agentIds.has(b.id));
-
+/** Hover text for the large image: every agent and process, as many as fit. */
+export function runningSummary(agents: RunningItem[], processes: RunningItem[]): string | null {
   const parts: string[] = [];
-  if (agents.length > 0) parts.push(`Agents: ${agents.map((a) => a.label).join(', ')}`);
-  if (bgOnly.length > 0) parts.push(`Background: ${bgOnly.map((b) => b.label).join(', ')}`);
-  if (parts.length === 0) return null;
-  return fit(parts.join(' · '));
+  if (agents.length > 0)
+    parts.push(
+      listLine(
+        'Agents',
+        agents.map((a) => a.label),
+        ': ',
+      )!,
+    );
+  if (processes.length > 0) {
+    const left = MAX_BYTES - bytes(parts.join(' \u00b7 ')) - 4;
+    const line = listLine(
+      'Processes',
+      processes.map((p) => p.label),
+      ': ',
+      ', ',
+      left,
+    );
+    if (line && left > 24) parts.push(line);
+  }
+  return parts.length > 0 ? parts.join(' \u00b7 ') : null;
 }
 
 /** Append " · suffix" to text, shortening the text (not the suffix) so the line fits in maxLength. */
@@ -372,8 +413,8 @@ function fit(value: string): string {
   return out.length >= 2 ? out : out.padEnd(2, '⠀');
 }
 
-function plural(n: number, word: string): string {
-  return `${n} ${word}${n === 1 ? '' : 's'}`;
+function plural(n: number, word: string, many = `${word}s`): string {
+  return `${n} ${n === 1 ? word : many}`;
 }
 
 function str(value: unknown): string | undefined {

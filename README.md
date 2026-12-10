@@ -21,37 +21,37 @@
 This fork replaces the rotating jokes with a live view of what Claude Code is doing, for whichever session was active most recently:
 
 ```
-ClaudeCode
+Claude Code
 Animation history video prompt                  ← the session's title
-Total Tokens Burned: 22.9b (+58.8m)             ← all-time tokens (matches /stats), + this session
+Task 3/6 › Wire art into daemon and bridge      ← rotates: task, step, agents, processes, sessions
 2:05:09                                         ← time since the session started
 ```
 
 ![Card art](assets/discord/live/preview.gif)
 
-The large image is animated art for what Claude is doing right now: coding, terminal, searching, reading, thinking, agents, starting, idle. A pulsing live dot, aurora glow, rotating light ring, light sweep and particles. Discord loads it straight from this repo, so you don't need to upload anything. The small image is an animated Claude badge, and a **Get this status** button links here.
+The large image is animated art for what Claude is doing right now: coding, terminal, searching, reading, thinking, agents, starting, idle. It has a pulsing live dot, aurora glow, a rotating light ring, a light sweep and particles. Discord loads it straight from this repo, so you don't need to upload anything. The small image is an animated Claude badge, and a **Get this status** button links here.
 
-The second line rotates every 48 seconds:
+The second line rotates every 46 seconds:
 
 | View | Example | Shown for |
 | --- | --- | --- |
-| Tokens | `Total Tokens Burned: 22.9b (+58.8m)` | 20s |
-| Live step | `› Running a command · 6 agents · 1 background` | 10s |
-| Agents | `6 agents live › Explore repo, Review diff, …` (agents art) | 8s |
-| Context | `Context ▰▰▰▱▱▱▱▱▱▱ 31% · 313.6k · 630.5k incl. compacted` | 10s |
+| Task | `Task 3/6 › Wire art into daemon and bridge` | 12s |
+| Live step | `› Editing live.ts · 6 agents · 2 processes · +1 session` | 8s |
+| Agents | `6 agents › Explore repo, Review diff, web-fetch +3 more` (agents art) | 10s |
+| Processes | `2 processes › npm test, dev server` (terminal art) | 8s |
+| Sessions | `3 sessions › Animation history…, Discord status, Thesis` | 8s |
 
-Views with nothing to show fall back to the live step. The art is rendered by `art/render.mjs` (headless Chrome) from `art/art.html` and packed by `art/build.py`.
+Views with nothing to show are skipped, and the live step shows instead. Lists fit as many names as Discord allows (128 bytes), then count the rest.
 
+- **Task**: the session's task list. That's the desktop app's step list (`update_plan`) or the CLI's TodoWrite.
 - **Live step**: the Bash description, the file being edited or read, the search, the agent, or the MCP tool. Bash commands themselves are never shown.
-- **Agents and background tasks**: counted on the step line. Hover the large image to see their names.
-- **Tokens**: the all-time total comes from `~/.claude/stats-cache.json` (what `/stats` shows) plus every transcript entry since `/stats` last ran. "+" is this session, including its subagents.
-- **Context**: the size of the latest request, plus everything compaction dropped.
-- **Member list**: shows the session title instead of "ClaudeCode".
-- Hover the small image to see every number spelled out.
+- **Agents / processes**: running subagents and background commands. Hover the large image to see all of them.
+- **Sessions**: every running Claude Code session, newest first. Hover the small badge to see them all.
+- **Member list**: shows the session title instead of the app name.
 
-Everything is read from Claude Code's own files (session transcripts, `subagents/*.meta.json`, the `/stats` cache), so it also picks up sessions that were already running when the daemon started.
+Everything is read from Claude Code's own files (session transcripts and `subagents/*.meta.json`), so it also picks up sessions that were already running when the daemon started. The art is rendered by `art/render.mjs` (headless Chrome) from `art/art.html` and packed by `art/build.py`.
 
-> **Privacy:** your Discord friends can see session titles, Bash step descriptions, file names and search terms. Set `"display": "classic"` in `~/.claude-presence/config.json` (or `CLAUDE_PRESENCE_DISPLAY=classic`) to go back to the original preset messages.
+> **Privacy:** your Discord friends can see session titles, task lists, Bash step descriptions, agent names, file names and search terms. Set `"display": "classic"` in `~/.claude-presence/config.json` (or `CLAUDE_PRESENCE_DISPLAY=classic`) to go back to the original preset messages.
 
 **Install from this fork**
 

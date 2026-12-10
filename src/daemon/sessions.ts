@@ -144,7 +144,7 @@ export class SessionRegistry {
     if (changed) this.notifyChange();
   }
 
-  /** Returns true if title, agents or background tasks changed. */
+  /** Returns true if title, agents, background tasks, stats or the task list changed. */
   private refreshFromTranscript(session: Session): boolean {
     const reader = this.transcripts.get(session.sessionId);
     if (!reader) return false;
@@ -155,6 +155,7 @@ export class SessionRegistry {
     const agents = reader.runningSubagents(now);
     const background = reader.runningBackgroundTasks(now);
     const stats = reader.tokenStats();
+    const plan = reader.plan();
     const prev = session.tokenStats;
     const statsChanged =
       !prev ||
@@ -173,12 +174,14 @@ export class SessionRegistry {
       statsChanged ||
       title !== (session.title ?? null) ||
       !sameItems(agents, session.agents ?? []) ||
-      !sameItems(background, session.backgroundTasks ?? []);
+      !sameItems(background, session.backgroundTasks ?? []) ||
+      JSON.stringify(plan) !== JSON.stringify(session.plan ?? []);
 
     session.title = title;
     session.agents = agents;
     session.backgroundTasks = background;
     session.tokenStats = stats;
+    session.plan = plan;
     return changed;
   }
 

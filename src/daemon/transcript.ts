@@ -28,7 +28,7 @@ import {
 import { join, dirname, basename, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
 import { StringDecoder } from 'node:string_decoder';
-import type { RunningItem, TokenStats } from '../shared/types.js';
+import type { RunningItem, TokenStats, PlanItem } from '../shared/types.js';
 
 const CHUNK_SIZE = 1 << 20; // 1 MiB
 const BACKGROUND_TASK_TTL = 12 * 60 * 60 * 1000; // drop anything older than 12h
@@ -160,6 +160,7 @@ export class TranscriptReader {
   private compactions = 0;
   private compactedTokens = 0;
   private subagentUsage = new Map<string, { tail: JsonlTail; tally: UsageTally }>();
+  private planItems: PlanItem[] = [];
 
   constructor(path: string) {
     this.path = path;
@@ -211,6 +212,12 @@ export class TranscriptReader {
     this.currentContext = 0;
     this.compactions = 0;
     this.compactedTokens = 0;
+    this.planItems = [];
+  }
+
+  /** The latest task list, after any advance/done/start updates */
+  plan(): PlanItem[] {
+    return this.planItems.map((p) => ({ ...p }));
   }
 
   private refreshSubagentUsage(): void {
@@ -257,6 +264,7 @@ export class TranscriptReader {
     const hasStop = line.includes('"TaskStop"') || line.includes('"KillShell"');
     const hasUsage = line.includes('"usage"');
     const hasCompact = line.includes('"compact_boundary"');
+    const hasPlan = line.includes('update_plan"') || line.includes('"TodoWrite"');
     if (
       !hasTitle &&
       !hasBackground &&
@@ -264,7 +272,8 @@ export class TranscriptReader {
       !hasTaskId &&
       !hasStop &&
       !hasUsage &&
-      !hasCompact
+      !hasCompact &&
+      !hasPlan
     )
       return;
 
@@ -316,6 +325,7 @@ export class TranscriptReader {
             startedAt,
           });
         }
+        if (hasPlan && block.name) this.applyPlanUpdate(block.name, block.input);
         if (block.name === 'TaskStop' || block.name === 'KillShell') {
           const taskId =
             str(block.input.task_id) ?? str(block.input.shell_id) ?? str(block.input.id);
@@ -328,6 +338,46 @@ export class TranscriptReader {
         const taskId = typeof result === 'object' && result ? result.backgroundTaskId : undefined;
         if (taskId) this.taskIdToToolUseId.set(taskId, block.tool_use_id);
       }
+    }
+  }
+
+  /** Desktop app: mcp__ccd_turn__update_plan {items | advance | done/start}. CLI: TodoWrite {todos}. */
+  private applyPlanUpdate(name: string, input: Record<string, unknown>): void {
+    if (name === 'TodoWrite' && Array.isArray(input.todos)) {
+      this.planItems = input.todos.flatMap((t) => {
+        const todo = t as Record<string, unknown>;
+        const status = planStatus(todo.status);
+        const content =
+          (status === 'in_progress' ? str(todo.activeForm) : undefined) ?? str(todo.content);
+        return content ? [{ content, status }] : [];
+      });
+      return;
+    }
+    if (!name.endsWith('update_plan')) return;
+
+    if (Array.isArray(input.items)) {
+      this.planItems = input.items.flatMap((i) => {
+        const item = i as Record<string, unknown>;
+        const content = str(item.content);
+        return content ? [{ content, status: planStatus(item.status) }] : [];
+      });
+      return;
+    }
+    const items = this.planItems;
+    if (input.advance === true) {
+      const cur = items.findIndex((p) => p.status === 'in_progress');
+      if (cur >= 0) items[cur]!.status = 'completed';
+      const next = items.findIndex((p, i) => i > cur && p.status === 'pending');
+      if (next >= 0) items[next]!.status = 'in_progress';
+    }
+    if (Array.isArray(input.done)) {
+      for (const n of input.done) {
+        if (typeof n === 'number' && items[n - 1]) items[n - 1]!.status = 'completed';
+      }
+    }
+    if (typeof input.start === 'number' && items[input.start - 1]) {
+      for (const p of items) if (p.status === 'in_progress') p.status = 'completed';
+      items[input.start - 1]!.status = 'in_progress';
     }
   }
 
@@ -405,4 +455,8 @@ function num(value: unknown): number {
 
 function str(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+}
+
+function planStatus(value: unknown): PlanItem['status'] {
+  return value === 'completed' || value === 'in_progress' ? value : 'pending';
 }

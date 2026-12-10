@@ -5,7 +5,6 @@ import { CONFIG_DIR, PID_FILE, UPDATE_CHECK_INTERVAL } from '../shared/constants
 import { SessionRegistry } from './sessions.js';
 import { resolvePresence } from './resolver.js';
 import { resolveLivePresence } from './live.js';
-import { AccountUsage } from './account-usage.js';
 import { DiscordClient } from './discord.js';
 import { createDaemonServer } from './server.js';
 import { VERSION } from '../shared/version.js';
@@ -52,8 +51,6 @@ const server = createDaemonServer(
 // at most one push every PUSH_INTERVAL, always sending the latest state.
 const PUSH_INTERVAL = 4_000;
 const RUNNING_REFRESH_INTERVAL = 5_000;
-const ACCOUNT_SCAN_INTERVAL = 60_000;
-const accountUsage = new AccountUsage();
 let lastPushAt = 0;
 let lastPushed = '';
 let lastActivity: unknown = null;
@@ -65,9 +62,7 @@ function pushPresence(): void {
   const sessions = registry.getAllSessions();
   const activity =
     config.display === 'live'
-      ? resolveLivePresence(sessions, Date.now(), {
-          accountTokens: accountUsage.ready ? accountUsage.total : null,
-        })
+      ? resolveLivePresence(sessions, Date.now())
       : resolvePresence(sessions, preset);
 
   const key = JSON.stringify(activity);
@@ -98,19 +93,11 @@ discord.onReady(() => {
 });
 
 // Keep agent / background-task counts fresh between hook events, and let the
-// second line rotate (step → tokens → context) even when nothing else changes.
+// second line rotate (task → step → agents → processes → sessions) even when nothing else changes.
 const runningInterval = setInterval(() => {
   registry.refreshRunning();
   if (config.display === 'live') schedulePush();
 }, RUNNING_REFRESH_INTERVAL);
-
-// All-time token total: first scan in the background, then only new bytes each minute
-async function runAccountScan(): Promise<void> {
-  if (config.display !== 'live') return;
-  if (await accountUsage.scan()) schedulePush();
-}
-void runAccountScan();
-const accountScanInterval = setInterval(() => void runAccountScan(), ACCOUNT_SCAN_INTERVAL);
 
 // Stale session cleanup
 const staleInterval = setInterval(() => {
@@ -126,7 +113,6 @@ async function shutdown(): Promise<void> {
   console.log('Shutting down...');
   clearInterval(staleInterval);
   clearInterval(runningInterval);
-  clearInterval(accountScanInterval);
   if (pushTimer) clearTimeout(pushTimer);
   clearInterval(updateCheckInterval);
 

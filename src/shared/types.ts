@@ -34,6 +34,8 @@ export interface Session {
   backgroundTasks?: RunningItem[];
   /** Token usage and context size read from the transcript */
   tokenStats?: TokenStats;
+  /** The session's current task list, if it has one */
+  plan?: PlanItem[];
 }
 
 export interface TokenStats {
@@ -45,6 +47,12 @@ export interface TokenStats {
   compactions: number;
   /** Tokens dropped by compaction so far */
   compactedTokens: number;
+}
+
+/** One step of the session's task list (the desktop app's plan, or TodoWrite) */
+export interface PlanItem {
+  content: string;
+  status: 'pending' | 'in_progress' | 'completed';
 }
 
 export interface RunningItem {
