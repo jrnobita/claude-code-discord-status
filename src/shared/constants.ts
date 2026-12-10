@@ -5,6 +5,22 @@ export const DEFAULT_PORT = 19452;
 export const LARGE_IMAGE_KEY = 'claude-code';
 export const LARGE_IMAGE_TEXT = 'Claude Code';
 
+/** Animated card art (assets/discord/live), loaded by Discord straight from GitHub */
+export const LIVE_ART_BASE =
+  process.env.CLAUDE_PRESENCE_ART_BASE ??
+  'https://raw.githubusercontent.com/jrnobita/claude-code-discord-status/main/assets/discord/live';
+export const LIVE_ART_MODES = [
+  'coding',
+  'terminal',
+  'searching',
+  'reading',
+  'thinking',
+  'idle',
+  'starting',
+  'agents',
+] as const;
+export const PROJECT_URL = 'https://github.com/jrnobita/claude-code-discord-status';
+
 export const CONFIG_DIR = join(homedir(), '.claude-presence');
 export const CONFIG_FILE = join(CONFIG_DIR, 'config.json');
 export const PID_FILE = join(CONFIG_DIR, 'daemon.pid');

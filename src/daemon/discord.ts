@@ -81,6 +81,7 @@ export class DiscordClient {
         ...(activity.statusDisplayType !== undefined && {
           statusDisplayType: activity.statusDisplayType,
         }),
+        ...(activity.buttons && { buttons: activity.buttons }),
         type: 0, // Playing
       });
     } catch (err) {

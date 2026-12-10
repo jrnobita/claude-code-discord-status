@@ -133,6 +133,7 @@ All endpoints on `127.0.0.1:{port}`:
 - `src/daemon/transcript.ts` — `TranscriptReader` tails the session transcript for title, start time, background tasks, tokens and context; scans `subagents/*.meta.json` for running agents
 - `src/daemon/account-usage.ts` — all-time tokens = `~/.claude/stats-cache.json` modelUsage + transcript entries after `lastComputedDate` (counted per entry, like /stats)
 - `display: "classic"` restores the preset-based resolver
+- Card art: animated WebP in `assets/discord/live/` (one per mode in `LIVE_ART_MODES`, plus `badge`), referenced by URL (`LIVE_ART_BASE`, override with `CLAUDE_PRESENCE_ART_BASE`), so no portal uploads are needed. Re-render: `npm i --no-save puppeteer-core && node art/render.mjs /tmp/frames && python3 art/build.py /tmp/frames assets/discord/live`
 
 ### Social SDK bridge (`social/`, optional)
 

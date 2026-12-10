@@ -27,13 +27,20 @@ Total Tokens Burned: 22.9b (+58.8m)             ← all-time tokens (matches /st
 2:05:09                                         ← time since the session started
 ```
 
-The second line rotates every 40 seconds:
+![Card art](assets/discord/live/preview.gif)
+
+The large image is animated art for what Claude is doing right now: coding, terminal, searching, reading, thinking, agents, starting, idle. A pulsing live dot, aurora glow, rotating light ring, light sweep and particles. Discord loads it straight from this repo, so you don't need to upload anything. The small image is an animated Claude badge, and a **Get this status** button links here.
+
+The second line rotates every 48 seconds:
 
 | View | Example | Shown for |
 | --- | --- | --- |
 | Tokens | `Total Tokens Burned: 22.9b (+58.8m)` | 20s |
-| Live step | `Running a command · 6 agents · 1 background` | 10s |
-| Context | `Context 319.3k · 1.2m incl. 2 compactions` | 10s |
+| Live step | `› Running a command · 6 agents · 1 background` | 10s |
+| Agents | `6 agents live › Explore repo, Review diff, …` (agents art) | 8s |
+| Context | `Context ▰▰▰▱▱▱▱▱▱▱ 31% · 313.6k · 630.5k incl. compacted` | 10s |
+
+Views with nothing to show fall back to the live step. The art is rendered by `art/render.mjs` (headless Chrome) from `art/art.html` and packed by `art/build.py`.
 
 - **Live step**: the Bash description, the file being edited or read, the search, the agent, or the MCP tool. Bash commands themselves are never shown.
 - **Agents and background tasks**: counted on the step line. Hover the large image to see their names.

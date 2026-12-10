@@ -1,0 +1,562 @@
+<!doctype html>
+<!--
+  Card art for the Discord status. render(mode, t) draws one frame (t in [0,1),
+  every motion loops on t) so art/render.mjs can export seamless animations.
+-->
+<html>
+<head>
+<meta charset="utf-8" />
+<style>
+  html, body { margin: 0; background: transparent; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<canvas id="c" width="512" height="512"></canvas>
+<script>
+const S = 512;
+const C = S / 2;
+const TAU = Math.PI * 2;
+const cv = document.getElementById('c');
+const ctx = cv.getContext('2d');
+
+const MODES = {
+  coding:    { a: '#FF7A59', b: '#FF3D9A', glyph: drawCoding },
+  terminal:  { a: '#2EF2B0', b: '#19B5FE', glyph: drawTerminal },
+  searching: { a: '#FFC247', b: '#FF6B2F', glyph: drawSearching },
+  reading:   { a: '#5AB0FF', b: '#8B7BFF', glyph: drawReading },
+  thinking:  { a: '#B57BFF', b: '#FF6AD5', glyph: drawThinking },
+  idle:      { a: '#8FA6D6', b: '#4E5D86', glyph: drawIdle },
+  starting:  { a: '#FF9A3D', b: '#FFD65A', glyph: drawStarting },
+  agents:    { a: '#FF5E8A', b: '#7B61FF', glyph: drawAgents },
+  claude:    { a: '#FF8A5C', b: '#D9577A', glyph: drawSpark },
+  badge:     { a: '#FF8A5C', b: '#D9577A', glyph: null },
+};
+
+// ---------- helpers ----------
+function rng(seed) {
+  let s = seed >>> 0;
+  return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+}
+function hexA(hex, a) {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`;
+}
+function roundRect(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+const ease = (x) => 0.5 - 0.5 * Math.cos(TAU * x); // 0..1..0 over a loop
+function glow(color, blur) { ctx.shadowColor = color; ctx.shadowBlur = blur; }
+function noGlow() { ctx.shadowBlur = 0; ctx.shadowColor = 'transparent'; }
+
+// fixed grain (same every frame, so it doesn't flicker or bloat the file)
+const grain = (() => {
+  const g = document.createElement('canvas');
+  g.width = g.height = S;
+  const gx = g.getContext('2d');
+  const img = gx.createImageData(S, S);
+  const r = rng(7);
+  for (let i = 0; i < img.data.length; i += 4) {
+    const v = 128 + (r() - 0.5) * 90;
+    img.data[i] = img.data[i + 1] = img.data[i + 2] = v;
+    img.data[i + 3] = 255;
+  }
+  gx.putImageData(img, 0, 0);
+  return g;
+})();
+
+// ---------- shared layers ----------
+function background(m, t) {
+  const bg = ctx.createRadialGradient(C, C * 0.9, 20, C, C, S * 0.75);
+  bg.addColorStop(0, '#171629');
+  bg.addColorStop(1, '#06060C');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, S, S);
+
+  // aurora blobs on looping Lissajous paths
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.filter = 'blur(70px)';
+  const blobs = [
+    [m.a, 0.55, 150, 0], [m.b, 0.5, 170, 0.33], [m.a, 0.35, 120, 0.66],
+  ];
+  for (const [col, alpha, rad, ph] of blobs) {
+    const ang = TAU * (t + ph);
+    const x = C + Math.cos(ang) * 120;
+    const y = C + Math.sin(ang * 2) * 90;
+    ctx.fillStyle = hexA(col, alpha);
+    ctx.beginPath();
+    ctx.arc(x, y, rad, 0, TAU);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // faint perspective grid at the bottom
+  ctx.save();
+  ctx.globalAlpha = 0.12;
+  ctx.strokeStyle = m.a;
+  ctx.lineWidth = 1.2;
+  for (let i = 0; i < 8; i++) {
+    const y = S * 0.72 + Math.pow((i + t) / 8, 2) * S * 0.3;
+    ctx.globalAlpha = 0.18 * ((i + t) / 8);
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(S, y); ctx.stroke();
+  }
+  ctx.globalAlpha = 0.1;
+  for (let i = -6; i <= 6; i++) {
+    ctx.beginPath(); ctx.moveTo(C + i * 18, S * 0.72); ctx.lineTo(C + i * 90, S); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function particles(m, t, seed = 3) {
+  const r = rng(seed);
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 46; i++) {
+    const x0 = r() * S, spd = 0.5 + r(), size = 0.8 + r() * 2.2, ph = r();
+    const y = ((1 - ((t * Math.round(spd * 2) / 2 + ph) % 1)) * (S + 40)) - 20;
+    const x = x0 + Math.sin(TAU * (t + ph)) * 10;
+    const tw = 0.35 + 0.65 * ease(t * 2 + ph);
+    ctx.fillStyle = hexA(i % 2 ? m.a : m.b, 0.75 * tw);
+    glow(i % 2 ? m.a : m.b, 8);
+    ctx.beginPath(); ctx.arc(x, y, size, 0, TAU); ctx.fill();
+  }
+  noGlow();
+  ctx.restore();
+}
+
+const PX = 66, PW = 380, PR = 96;
+function glassPanel(m, t) {
+  const x = PX, y = PX, w = PW, h = PW, r = PR;
+
+  // rotating conic light ring behind the panel
+  ctx.save();
+  roundRect(x - 6, y - 6, w + 12, h + 12, r + 6);
+  ctx.clip();
+  const cg = ctx.createConicGradient(TAU * t, C, C);
+  cg.addColorStop(0, hexA(m.a, 0));
+  cg.addColorStop(0.18, hexA(m.a, 1));
+  cg.addColorStop(0.32, hexA(m.b, 0));
+  cg.addColorStop(0.55, hexA(m.b, 0));
+  cg.addColorStop(0.7, hexA(m.b, 0.9));
+  cg.addColorStop(0.85, hexA(m.a, 0));
+  ctx.fillStyle = cg;
+  ctx.fillRect(0, 0, S, S);
+  ctx.restore();
+
+  // outer bloom of the ring
+  ctx.save();
+  ctx.filter = 'blur(18px)';
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.globalAlpha = 0.55;
+  roundRect(x - 6, y - 6, w + 12, h + 12, r + 6);
+  ctx.strokeStyle = (() => {
+    const g = ctx.createConicGradient(TAU * t, C, C);
+    g.addColorStop(0, m.a); g.addColorStop(0.5, m.b); g.addColorStop(1, m.a);
+    return g;
+  })();
+  ctx.lineWidth = 10;
+  ctx.stroke();
+  ctx.restore();
+
+  // the glass itself
+  ctx.save();
+  roundRect(x, y, w, h, r);
+  const fill = ctx.createLinearGradient(x, y, x + w, y + h);
+  fill.addColorStop(0, 'rgba(28,24,46,0.94)');
+  fill.addColorStop(1, 'rgba(9,9,18,0.97)');
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.clip();
+
+  // inner color wash
+  const wash = ctx.createRadialGradient(C, y + 40, 10, C, C, w * 0.8);
+  wash.addColorStop(0, hexA(m.a, 0.22));
+  wash.addColorStop(1, hexA(m.b, 0.0));
+  ctx.fillStyle = wash;
+  ctx.fillRect(x, y, w, h);
+
+  // top highlight
+  const hi = ctx.createLinearGradient(0, y, 0, y + h * 0.5);
+  hi.addColorStop(0, 'rgba(255,255,255,0.16)');
+  hi.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = hi;
+  ctx.fillRect(x, y, w, h * 0.5);
+  ctx.restore();
+
+  // hairline border
+  ctx.save();
+  roundRect(x + 0.5, y + 0.5, w - 1, h - 1, r);
+  ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.restore();
+}
+
+function sheen(t) {
+  // diagonal light sweep across the panel once per loop
+  const x = PX, y = PX, w = PW, h = PW, r = PR;
+  const p = ((t * 1.0) % 1) * 2.2 - 0.6; // -0.6..1.6
+  ctx.save();
+  roundRect(x, y, w, h, r);
+  ctx.clip();
+  ctx.globalCompositeOperation = 'lighter';
+  const sx = x + p * w;
+  const g = ctx.createLinearGradient(sx - 90, y, sx + 90, y + h);
+  g.addColorStop(0, 'rgba(255,255,255,0)');
+  g.addColorStop(0.5, 'rgba(255,255,255,0.13)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(x, y, w, h);
+  ctx.restore();
+}
+
+function liveDot(m, t) {
+  const x = 398, y = 112;
+  const p = ease(t * 2);
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.fillStyle = hexA('#FF3B5C', 0.25 * (1 - p));
+  ctx.beginPath(); ctx.arc(x, y, 9 + p * 14, 0, TAU); ctx.fill();
+  ctx.restore();
+  glow('#FF3B5C', 18);
+  ctx.fillStyle = '#FF4D6A';
+  ctx.beginPath(); ctx.arc(x, y, 8, 0, TAU); ctx.fill();
+  noGlow();
+}
+
+function finish() {
+  // vignette + grain
+  const v = ctx.createRadialGradient(C, C, S * 0.35, C, C, S * 0.75);
+  v.addColorStop(0, 'rgba(0,0,0,0)');
+  v.addColorStop(1, 'rgba(0,0,0,0.55)');
+  ctx.fillStyle = v;
+  ctx.fillRect(0, 0, S, S);
+  ctx.save();
+  ctx.globalCompositeOperation = 'overlay';
+  ctx.globalAlpha = 0.09;
+  ctx.drawImage(grain, 0, 0);
+  ctx.restore();
+}
+
+// ---------- glyphs (drawn inside the 320px panel, centered at C) ----------
+function stroke(m, w = 14) {
+  const g = ctx.createLinearGradient(C - 100, C - 100, C + 100, C + 100);
+  g.addColorStop(0, '#FFFFFF');
+  g.addColorStop(0.35, m.a);
+  g.addColorStop(1, m.b);
+  ctx.strokeStyle = g;
+  ctx.fillStyle = g;
+  ctx.lineWidth = w;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  glow(m.a, 28);
+}
+
+function drawCoding(m, t) {
+  stroke(m, 16);
+  const bob = Math.sin(TAU * t) * 4;
+  ctx.beginPath(); // <
+  ctx.moveTo(C - 50, C - 62 + bob); ctx.lineTo(C - 102, C - 18 + bob); ctx.lineTo(C - 50, C + 26 + bob);
+  ctx.stroke();
+  ctx.beginPath(); // >
+  ctx.moveTo(C + 50, C - 62 - bob); ctx.lineTo(C + 102, C - 18 - bob); ctx.lineTo(C + 50, C + 26 - bob);
+  ctx.stroke();
+  ctx.beginPath(); // /
+  ctx.moveTo(C + 18, C - 74); ctx.lineTo(C - 18, C + 38);
+  ctx.stroke();
+  // code lines being typed
+  noGlow();
+  const lines = [[0.0, 150], [0.25, 110], [0.5, 170]];
+  lines.forEach(([ph, len], i) => {
+    const y = C + 74 + i * 22;
+    const prog = Math.min(1, ((t + 1 - ph) % 1) * 1.6);
+    ctx.fillStyle = hexA(i === 1 ? m.b : m.a, 0.85);
+    roundRect(C - 90, y - 5, Math.max(10, len * prog), 10, 5); ctx.fill();
+    if (prog < 1) { // caret
+      glow(m.a, 14);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(C - 90 + len * prog + 6, y - 9, 4, 18);
+      noGlow();
+    }
+  });
+}
+
+function drawTerminal(m, t) {
+  // window
+  stroke(m, 7);
+  roundRect(C - 118, C - 92, 236, 184, 26);
+  ctx.stroke();
+  noGlow();
+  [m.b, m.a, '#FFFFFF'].forEach((col, i) => {
+    ctx.fillStyle = hexA(col, 0.9);
+    ctx.beginPath(); ctx.arc(C - 92 + i * 22, C - 68, 6, 0, TAU); ctx.fill();
+  });
+  // scrolling output lines
+  ctx.save();
+  roundRect(C - 112, C - 50, 224, 136, 18); ctx.clip();
+  const r = rng(11);
+  const widths = Array.from({ length: 9 }, () => 50 + r() * 140);
+  for (let i = 0; i < 9; i++) {
+    const y = C + 70 - ((i * 20 + t * 20 * 9) % 180) + 30;
+    ctx.fillStyle = hexA(i % 3 === 0 ? m.a : m.b, 0.28);
+    roundRect(C - 30, y, widths[i] * 0.7, 7, 3.5); ctx.fill();
+  }
+  // scanlines
+  ctx.fillStyle = 'rgba(0,0,0,0.25)';
+  for (let y = C - 50; y < C + 90; y += 4) ctx.fillRect(C - 112, y, 224, 1.5);
+  ctx.restore();
+  // prompt >_
+  stroke(m, 14);
+  ctx.beginPath();
+  ctx.moveTo(C - 84, C - 20); ctx.lineTo(C - 50, C + 8); ctx.lineTo(C - 84, C + 36);
+  ctx.stroke();
+  if ((t * 4) % 1 < 0.6) {
+    ctx.beginPath(); ctx.moveTo(C - 34, C + 40); ctx.lineTo(C + 6, C + 40); ctx.stroke();
+  }
+  noGlow();
+}
+
+function drawSearching(m, t) {
+  // ripples
+  for (let k = 0; k < 3; k++) {
+    const p = (t + k / 3) % 1;
+    ctx.strokeStyle = hexA(m.a, 0.5 * (1 - p));
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(C - 18, C - 18, 40 + p * 90, 0, TAU); ctx.stroke();
+  }
+  const ox = Math.cos(TAU * t) * 8, oy = Math.sin(TAU * t) * 8;
+  const lx = C - 18 + ox, ly = C - 18 + oy;
+  // radar sweep inside the lens
+  ctx.save();
+  ctx.beginPath(); ctx.arc(lx, ly, 56, 0, TAU); ctx.clip();
+  const sw = ctx.createConicGradient(TAU * t * 2, lx, ly);
+  sw.addColorStop(0, hexA(m.a, 0.55));
+  sw.addColorStop(0.2, hexA(m.a, 0));
+  sw.addColorStop(1, hexA(m.a, 0));
+  ctx.fillStyle = sw;
+  ctx.fillRect(lx - 60, ly - 60, 120, 120);
+  ctx.restore();
+  stroke(m, 16);
+  ctx.beginPath(); ctx.arc(lx, ly, 58, 0, TAU); ctx.stroke();
+  ctx.lineWidth = 22;
+  ctx.beginPath(); ctx.moveTo(lx + 44, ly + 44); ctx.lineTo(lx + 92, ly + 92); ctx.stroke();
+  noGlow();
+  // glint
+  ctx.strokeStyle = 'rgba(255,255,255,0.7)';
+  ctx.lineWidth = 5;
+  ctx.beginPath(); ctx.arc(lx, ly, 38, Math.PI * 1.1, Math.PI * 1.45); ctx.stroke();
+}
+
+function drawReading(m, t) {
+  const bob = Math.sin(TAU * t) * 5;
+  ctx.save();
+  ctx.translate(0, bob);
+  // back page
+  ctx.save();
+  ctx.translate(C + 16, C - 6); ctx.rotate(0.08);
+  roundRect(-78, -100, 156, 200, 18);
+  ctx.fillStyle = hexA(m.b, 0.18); ctx.fill();
+  ctx.restore();
+  // page
+  stroke(m, 8);
+  ctx.beginPath();
+  ctx.moveTo(C - 80, C - 104); ctx.lineTo(C + 44, C - 104); ctx.lineTo(C + 84, C - 64);
+  ctx.lineTo(C + 84, C + 104); ctx.lineTo(C - 80, C + 104); ctx.closePath();
+  ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(C + 44, C - 104); ctx.lineTo(C + 44, C - 64); ctx.lineTo(C + 84, C - 64); ctx.stroke();
+  noGlow();
+  // text lines + scanning highlight
+  const scan = C - 60 + ease(t) * 140;
+  for (let i = 0; i < 7; i++) {
+    const y = C - 56 + i * 22;
+    const w = [110, 130, 96, 128, 118, 84, 120][i];
+    const near = Math.max(0, 1 - Math.abs(y - scan) / 26);
+    ctx.fillStyle = near > 0 ? hexA('#FFFFFF', 0.35 + near * 0.6) : hexA(m.a, 0.35);
+    roundRect(C - 58, y - 4, w, 8, 4); ctx.fill();
+  }
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const hl = ctx.createLinearGradient(0, scan - 18, 0, scan + 18);
+  hl.addColorStop(0, hexA(m.a, 0)); hl.addColorStop(0.5, hexA(m.a, 0.45)); hl.addColorStop(1, hexA(m.a, 0));
+  ctx.fillStyle = hl;
+  ctx.fillRect(C - 76, scan - 18, 156, 36);
+  ctx.restore();
+  ctx.restore();
+}
+
+function sparkPath(rays, inner, outer, rot, pulse) {
+  ctx.beginPath();
+  for (let i = 0; i < rays; i++) {
+    const a = rot + (i / rays) * TAU;
+    const len = outer * (0.72 + 0.28 * pulse(i));
+    const wid = len * 0.16;
+    const ca = Math.cos(a), sa = Math.sin(a);
+    const pt = (u, v) => [C + ca * u - sa * v, C + sa * u + ca * v];
+    const [x0, y0] = pt(inner * 0.3, 0);
+    const [x1, y1] = pt(len * 0.45, wid);
+    const [x2, y2] = pt(len, 0);
+    const [x3, y3] = pt(len * 0.45, -wid);
+    ctx.moveTo(x0, y0);
+    ctx.quadraticCurveTo(x1, y1, x2, y2);
+    ctx.quadraticCurveTo(x3, y3, x0, y0);
+  }
+}
+
+function drawSpark(m, t, scale = 1) {
+  ctx.save();
+  ctx.translate(C, C); ctx.scale(scale, scale); ctx.translate(-C, -C);
+  stroke(m, 0);
+  sparkPath(12, 16, 118, TAU * t / 12, (i) => ease(t + i / 12));
+  ctx.fill();
+  noGlow();
+  ctx.fillStyle = '#FFFFFF';
+  ctx.globalAlpha = 0.9;
+  ctx.beginPath(); ctx.arc(C, C, 14, 0, TAU); ctx.fill();
+  ctx.restore();
+}
+
+function drawThinking(m, t) {
+  // slow spark + three orbiting thought orbs with trails
+  drawSpark(m, t, 0.72);
+  for (let k = 0; k < 3; k++) {
+    const a = TAU * (t + k / 3);
+    for (let s = 0; s < 10; s++) {
+      const aa = a - s * 0.06;
+      const x = C + Math.cos(aa) * 112, y = C + Math.sin(aa) * 46;
+      const front = Math.sin(aa) > 0;
+      ctx.fillStyle = hexA(k % 2 ? m.b : m.a, (front ? 0.9 : 0.4) * (1 - s / 10));
+      if (s === 0) glow(k % 2 ? m.b : m.a, 20);
+      ctx.beginPath(); ctx.arc(x, y, (front ? 10 : 7) * (1 - s / 14), 0, TAU); ctx.fill();
+      noGlow();
+    }
+  }
+}
+
+function drawIdle(m, t) {
+  const br = ease(t);
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.fillStyle = hexA(m.a, 0.12 + br * 0.12);
+  ctx.beginPath(); ctx.arc(C - 14, C + 6, 96 + br * 10, 0, TAU); ctx.fill();
+  ctx.restore();
+  // crescent (cut on its own canvas so the hole doesn't go through the card)
+  const off = document.createElement('canvas');
+  off.width = off.height = S;
+  const ox = off.getContext('2d');
+  const g = ox.createLinearGradient(C - 90, C - 70, C + 60, C + 90);
+  g.addColorStop(0, '#FFFFFF'); g.addColorStop(0.4, m.a); g.addColorStop(1, m.b);
+  ox.fillStyle = g;
+  ox.beginPath(); ox.arc(C - 14, C + 6, 80, 0, TAU); ox.fill();
+  ox.globalCompositeOperation = 'destination-out';
+  ox.beginPath(); ox.arc(C + 30, C - 24, 72, 0, TAU); ox.fill();
+  glow(m.a, 30);
+  ctx.drawImage(off, 0, 0);
+  noGlow();
+  // rising z's
+  ctx.font = '700 40px -apple-system, "SF Pro Display", Helvetica, sans-serif';
+  for (let k = 0; k < 3; k++) {
+    const p = (t + k / 3) % 1;
+    ctx.fillStyle = hexA('#FFFFFF', Math.sin(Math.PI * p) * 0.9);
+    ctx.font = `700 ${22 + p * 24}px -apple-system, Helvetica, sans-serif`;
+    ctx.fillText('z', C + 52 + p * 40, C - 30 - p * 80);
+  }
+}
+
+function drawStarting(m, t) {
+  const prog = (t % 1);
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+  ctx.lineWidth = 16;
+  ctx.beginPath(); ctx.arc(C, C, 96, 0, TAU); ctx.stroke();
+  stroke(m, 16);
+  ctx.beginPath(); ctx.arc(C, C, 96, -Math.PI / 2, -Math.PI / 2 + TAU * (0.08 + 0.92 * ease(prog / 2))); ctx.stroke();
+  // orbiting spark on the ring
+  const a = -Math.PI / 2 + TAU * prog;
+  glow('#FFFFFF', 22); ctx.fillStyle = '#FFFFFF';
+  ctx.beginPath(); ctx.arc(C + Math.cos(a) * 96, C + Math.sin(a) * 96, 9, 0, TAU); ctx.fill();
+  // power glyph
+  stroke(m, 15);
+  ctx.beginPath(); ctx.arc(C, C + 6, 44, -Math.PI / 2 + 0.75, -Math.PI / 2 - 0.75 + TAU); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(C, C - 52); ctx.lineTo(C, C - 4); ctx.stroke();
+  noGlow();
+}
+
+function drawAgents(m, t) {
+  const nodes = [0, 1, 2, 3].map((k) => {
+    const a = TAU * (t + k / 4);
+    return [C + Math.cos(a) * 104, C + Math.sin(a) * 78, k];
+  });
+  // links with travelling pulses
+  for (const [x, y, k] of nodes) {
+    ctx.strokeStyle = hexA(k % 2 ? m.b : m.a, 0.45);
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(C, C); ctx.lineTo(x, y); ctx.stroke();
+    const p = (t * 2 + k / 4) % 1;
+    glow('#FFFFFF', 12); ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath(); ctx.arc(C + (x - C) * p, C + (y - C) * p, 4, 0, TAU); ctx.fill();
+    noGlow();
+  }
+  // core
+  drawSpark(m, t, 0.4);
+  // nodes
+  for (const [x, y, k] of nodes) {
+    stroke({ a: k % 2 ? m.b : m.a, b: k % 2 ? m.a : m.b }, 6);
+    ctx.fillStyle = 'rgba(14,14,26,0.95)';
+    roundRect(x - 26, y - 26, 52, 52, 16); ctx.fill(); ctx.stroke();
+    noGlow();
+    ctx.fillStyle = hexA('#FFFFFF', 0.85);
+    roundRect(x - 13, y - 6, 26, 5, 2.5); ctx.fill();
+    roundRect(x - 13, y + 3, 16, 5, 2.5); ctx.fill();
+  }
+}
+
+// small round badge: spark on a glowing disc, for the corner of the card
+function renderBadge(t) {
+  const m = MODES.claude;
+  ctx.clearRect(0, 0, S, S);
+  ctx.save();
+  ctx.beginPath(); ctx.arc(C, C, 250, 0, TAU); ctx.clip();
+  const bg = ctx.createRadialGradient(C, C * 0.8, 20, C, C, 260);
+  bg.addColorStop(0, '#2A1E2E'); bg.addColorStop(1, '#0B0A12');
+  ctx.fillStyle = bg; ctx.fillRect(0, 0, S, S);
+  const cg = ctx.createConicGradient(TAU * t, C, C);
+  cg.addColorStop(0, hexA(m.a, 0.0)); cg.addColorStop(0.25, hexA(m.a, 0.5));
+  cg.addColorStop(0.5, hexA(m.b, 0.0)); cg.addColorStop(0.75, hexA(m.b, 0.5)); cg.addColorStop(1, hexA(m.a, 0));
+  ctx.fillStyle = cg; ctx.globalCompositeOperation = 'lighter'; ctx.fillRect(0, 0, S, S);
+  ctx.globalCompositeOperation = 'source-over';
+  drawSpark(m, t, 1.85);
+  ctx.restore();
+  ctx.lineWidth = 14;
+  ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+  ctx.beginPath(); ctx.arc(C, C, 243, 0, TAU); ctx.stroke();
+}
+
+window.render = (mode, t) => {
+  if (mode === 'badge') return renderBadge(t);
+  const m = MODES[mode];
+  ctx.clearRect(0, 0, S, S);
+  ctx.save();
+  background(m, t);
+  particles(m, t);
+  glassPanel(m, t);
+  ctx.save();
+  ctx.translate(C, C); ctx.scale(1.18, 1.18); ctx.translate(-C, -C);
+  m.glyph(m, t);
+  ctx.restore();
+  sheen(t);
+  if (mode !== 'idle') liveDot(m, t);
+  finish();
+  ctx.restore();
+};
+window.MODES = Object.keys(MODES);
+window.ready = true;
+</script>
+</body>
+</html>

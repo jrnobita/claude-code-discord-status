@@ -37,6 +37,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace {
 
@@ -76,6 +77,7 @@ struct Json {
   enum class Type { Null, Bool, Number, String, Object, Array } type = Type::Null;
   std::string text;                    // String / Number / Bool
   std::map<std::string, Json> object;  // Object
+  std::vector<Json> array;             // Array
 
   const Json* get(const std::string& key) const {
     auto it = object.find(key);
@@ -190,7 +192,7 @@ class JsonParser {
       return j;
     }
     while (true) {
-      value();  // contents not needed
+      j.array.push_back(value());
       char c = peek();
       i_++;
       if (c == ']') break;
@@ -390,6 +392,20 @@ discordpp::Activity toActivity(const Json& a) {
   activity.SetType(discordpp::ActivityTypes::Playing);
   if (auto v = fitField(a.str("details"))) activity.SetDetails(*v);
   if (auto v = fitField(a.str("state"))) activity.SetState(*v);
+  if (auto v = fitField(a.str("name"))) activity.SetName(*v);
+
+  if (const Json* buttons = a.get("buttons"); buttons && buttons->type == Json::Type::Array) {
+    for (size_t i = 0; i < buttons->array.size() && i < 2; i++) {
+      const Json& b = buttons->array[i];
+      auto label = fitField(b.str("label"));
+      auto url = b.str("url");
+      if (!label || !url || url->rfind("https://", 0) != 0) continue;
+      discordpp::ActivityButton button;
+      button.SetLabel(label->size() > 32 ? label->substr(0, 32) : *label);
+      button.SetUrl(*url);
+      activity.AddButton(button);
+    }
+  }
 
   if (auto start = a.num("startTimestamp")) {
     discordpp::ActivityTimestamps ts;

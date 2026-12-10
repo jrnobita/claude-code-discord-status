@@ -10,7 +10,12 @@
 // the small one spells out the token and context numbers.
 
 import type { DiscordActivity, RunningItem, Session, TokenStats } from '../shared/types.js';
-import { LARGE_IMAGE_KEY, LARGE_IMAGE_TEXT } from '../shared/constants.js';
+import {
+  LARGE_IMAGE_TEXT,
+  LIVE_ART_BASE,
+  LIVE_ART_MODES,
+  PROJECT_URL,
+} from '../shared/constants.js';
 import { getMostRecentSession } from './resolver.js';
 
 const MAX_FIELD_LENGTH = 128;
@@ -162,6 +167,7 @@ function describeMcpTool(toolName: string): string {
 export const ROTATION = [
   { view: 'tokens', ms: 20_000 },
   { view: 'step', ms: 10_000 },
+  { view: 'agents', ms: 8_000 },
   { view: 'context', ms: 10_000 },
 ] as const;
 
@@ -185,10 +191,13 @@ export interface LiveOptions {
 /**
  * Build the live-feed card for the most recently active session.
  *
- *   ClaudeCode                                   (app name, set by Discord)
+ *   Claude Code                                  app name
  *   Animation history video prompt               details: session title
- *   Total Tokens Burned: 22.9b (+10.5m)          state: rotates tokens → step → context
+ *   Total Tokens Burned: 22.9b (+10.5m)          state: rotates tokens → step → agents → context
  *   2:05:09                                      timer: since the session started
+ *
+ * The large image is animated art for the current activity (agents art while the
+ * agents view is up); the small one is the Claude badge.
  */
 export function resolveLivePresence(
   sessions: Session[],
@@ -204,26 +213,29 @@ export function resolveLivePresence(
   const stats = session.tokenStats;
   const others = sessions.length - 1;
 
-  const lines = {
+  const lines: Record<View, string | null> = {
     step: stepLine(session, agents, background, others),
     tokens: tokensLine(stats?.tokens, options.accountTokens),
+    agents: agentsLine(agents, background),
     context: contextLine(stats),
   };
   const view = currentView(now);
-  const state = lines[view] ?? lines.step;
+  const shown: View = lines[view] ? view : 'step';
 
   return {
+    name: 'Claude Code',
     details: fit(title),
-    state,
-    largeImageKey: LARGE_IMAGE_KEY,
+    state: lines[shown] ?? stepLine(session, agents, background, others),
+    largeImageKey: artUrl(shown === 'agents' ? 'agents' : artMode(session)),
     largeImageText: runningSummary(agents, background) ?? LARGE_IMAGE_TEXT,
-    smallImageKey: session.smallImageKey,
+    smallImageKey: `${LIVE_ART_BASE}/badge.webp`,
     smallImageText:
       statsSummary(stats, options.accountTokens) ??
-      (session.smallImageText ? fit(session.smallImageText) : undefined),
+      (session.smallImageText ? fit(session.smallImageText) : 'Claude Code'),
     startTimestamp: Math.min(session.startedAt, now),
     // Member list shows the session title instead of the app name
     statusDisplayType: 2,
+    buttons: [{ label: 'Get this status', url: PROJECT_URL }],
   };
 }
 
@@ -240,7 +252,48 @@ function stepLine(
   if (others > 0) extras.push(`+${plural(others, 'session')}`);
   const step = session.status === 'idle' ? 'Idle' : session.details || 'Working';
   // Keep the counts visible: shorten the step, never the counts
-  return withSuffix(step, extras.join(' \u00b7 '), extras.length > 0 ? 48 : MAX_FIELD_LENGTH);
+  return withSuffix(
+    `\u203a ${step}`,
+    extras.join(' \u00b7 '),
+    extras.length > 0 ? 50 : MAX_FIELD_LENGTH,
+  );
+}
+
+/** "6 agents live › Explore repo, Review diff" — null when nothing is running */
+function agentsLine(agents: RunningItem[], background: RunningItem[]): string | null {
+  const agentIds = new Set(agents.map((a) => a.id));
+  const bgOnly = background.filter((b) => !agentIds.has(b.id));
+  if (agents.length > 0) {
+    return fit(
+      `${plural(agents.length, 'agent')} live \u203a ${agents.map((a) => a.label).join(', ')}`,
+    );
+  }
+  if (bgOnly.length > 0) {
+    return fit(`${bgOnly.length} in background \u203a ${bgOnly.map((b) => b.label).join(', ')}`);
+  }
+  return null;
+}
+
+/** Which animated art fits the session right now */
+function artMode(session: Session): string {
+  if (session.status === 'idle') return 'idle';
+  const key = session.smallImageKey ?? 'thinking';
+  return (LIVE_ART_MODES as readonly string[]).includes(key) ? key : 'thinking';
+}
+
+function artUrl(mode: string): string {
+  return `${LIVE_ART_BASE}/${mode}.webp`;
+}
+
+/** ▰▰▰▱▱▱▱▱▱▱ — share of the context window in use */
+export function meter(fraction: number, cells = 10): string {
+  const filled = Math.min(cells, Math.max(0, Math.round(fraction * cells)));
+  return '\u25b0'.repeat(filled) + '\u25b1'.repeat(cells - filled);
+}
+
+/** Sessions past 200k must be on a 1M-context model */
+export function contextWindow(context: number): number {
+  return context > 200_000 ? 1_000_000 : 200_000;
 }
 
 function tokensLine(
@@ -256,12 +309,11 @@ function tokensLine(
 
 function contextLine(stats: TokenStats | undefined): string | null {
   if (!stats || stats.context <= 0) return null;
-  const now = `Context ${formatTokens(stats.context)}`;
+  const fraction = stats.context / contextWindow(stats.context);
+  const now = `Context ${meter(fraction)} ${Math.round(fraction * 100)}% \u00b7 ${formatTokens(stats.context)}`;
   if (stats.compactions === 0) return fit(now);
   const total = stats.context + stats.compactedTokens;
-  return fit(
-    `${now} \u00b7 ${formatTokens(total)} incl. ${plural(stats.compactions, 'compaction')}`,
-  );
+  return fit(`${now} \u00b7 ${formatTokens(total)} incl. compacted`);
 }
 
 /** Hover text for the small image: every number, spelled out. */

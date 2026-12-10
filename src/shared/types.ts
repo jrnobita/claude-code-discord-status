@@ -88,6 +88,10 @@ export interface DiscordActivity {
   startTimestamp: number;
   /** What the member list shows: 0 = app name, 1 = state, 2 = details */
   statusDisplayType?: 0 | 1 | 2;
+  /** Up to two link buttons, shown to people viewing your profile */
+  buttons?: { label: string; url: string }[];
+  /** Overrides the top line (the app name); only the Social SDK bridge applies it */
+  name?: string;
 }
 
 export interface AppConfig {
