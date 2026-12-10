@@ -7,6 +7,7 @@ export class DiscordClient {
   private connected = false;
   private reconnectTimer: ReturnType<typeof setInterval> | null = null;
   private destroyed = false;
+  private readyCallback: (() => void) | null = null;
 
   constructor(clientId: string) {
     this.client = new Client({ clientId });
@@ -14,6 +15,7 @@ export class DiscordClient {
     this.client.on('ready', () => {
       console.log('Connected to Discord RPC');
       this.connected = true;
+      this.readyCallback?.();
     });
 
     this.client.on('disconnected', () => {
@@ -56,6 +58,10 @@ export class DiscordClient {
     }
   }
 
+  onReady(callback: () => void): void {
+    this.readyCallback = callback;
+  }
+
   isConnected(): boolean {
     return this.connected;
   }
@@ -72,6 +78,9 @@ export class DiscordClient {
         smallImageKey: activity.smallImageKey,
         smallImageText: activity.smallImageText,
         startTimestamp: new Date(activity.startTimestamp),
+        ...(activity.statusDisplayType !== undefined && {
+          statusDisplayType: activity.statusDisplayType,
+        }),
         type: 0, // Playing
       });
     } catch (err) {

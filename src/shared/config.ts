@@ -1,5 +1,5 @@
 import { readFileSync, existsSync } from 'node:fs';
-import type { AppConfig } from './types.js';
+import type { AppConfig, DisplayMode } from './types.js';
 import {
   CONFIG_FILE,
   DEFAULT_DISCORD_CLIENT_ID,
@@ -17,6 +17,11 @@ interface ConfigFile {
   removeTimeout?: number;
   updateCheck?: boolean;
   preset?: string;
+  display?: string;
+}
+
+function parseDisplay(value: string | undefined): DisplayMode | undefined {
+  return value === 'live' || value === 'classic' ? value : undefined;
 }
 
 export function loadConfig(): AppConfig {
@@ -56,5 +61,9 @@ export function loadConfig(): AppConfig {
       process.env.CLAUDE_DISCORD_PRESET ??
       fileConfig.preset ??
       'minimal',
+    display:
+      parseDisplay(process.env.CLAUDE_PRESENCE_DISPLAY) ??
+      parseDisplay(fileConfig.display) ??
+      'live',
   };
 }

@@ -13,6 +13,16 @@ const SessionActivitySchema = z.object({
   smallImageText: z.string().optional(),
 });
 
+const SessionEventSchema = z.object({
+  event: z.string().min(1).max(64),
+  toolName: z.string().max(256).nullable().optional(),
+  toolInput: z.record(z.string(), z.unknown()).nullable().optional(),
+  transcriptPath: z.string().max(4096).nullable().optional(),
+  cwd: z.string().max(4096).nullable().optional(),
+  source: z.string().max(64).nullable().optional(),
+  pid: z.number().int().positive().optional(),
+});
+
 type HealthProvider = () => {
   connected: boolean;
   uptime: number;
@@ -21,13 +31,16 @@ type HealthProvider = () => {
   updateAvailable?: boolean;
 };
 
+type PresenceProvider = () => unknown;
+
 export function createDaemonServer(
   registry: SessionRegistry,
   healthProvider: HealthProvider,
+  presenceProvider: PresenceProvider = () => null,
 ): Server {
   const server = createServer(async (req, res) => {
     try {
-      await handleRequest(req, res, registry, healthProvider);
+      await handleRequest(req, res, registry, healthProvider, presenceProvider);
     } catch (err) {
       sendJson(res, 500, { error: 'Internal server error' });
       console.error('Server error:', err);
@@ -42,6 +55,7 @@ async function handleRequest(
   res: ServerResponse,
   registry: SessionRegistry,
   healthProvider: HealthProvider,
+  presenceProvider: PresenceProvider,
 ): Promise<void> {
   const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
   const path = url.pathname;
@@ -61,6 +75,12 @@ async function handleRequest(
     return;
   }
 
+  // GET /presence — the card last sent to Discord (null when cleared)
+  if (method === 'GET' && path === '/presence') {
+    sendJson(res, 200, { activity: presenceProvider() ?? null });
+    return;
+  }
+
   // GET /sessions
   if (method === 'GET' && path === '/sessions') {
     sendJson(res, 200, registry.getAllSessions());
@@ -68,7 +88,7 @@ async function handleRequest(
   }
 
   // Route: /sessions/:sessionId/*
-  const sessionMatch = path.match(/^\/sessions\/([^/]+)\/(start|activity|end)$/);
+  const sessionMatch = path.match(/^\/sessions\/([^/]+)\/(start|activity|end|event)$/);
   if (sessionMatch && method === 'POST') {
     const sessionId = sessionMatch[1];
     const action = sessionMatch[2];
@@ -104,6 +124,21 @@ async function handleRequest(
         return;
       }
       sendJson(res, 200, { sessionId: session.sessionId, details: session.details });
+      return;
+    }
+
+    if (action === 'event') {
+      const parsed = SessionEventSchema.safeParse(body);
+      if (!parsed.success) {
+        sendJson(res, 400, { error: 'Invalid request body', details: parsed.error.issues });
+        return;
+      }
+      const session = registry.handleEvent(sessionId, parsed.data);
+      sendJson(
+        res,
+        200,
+        session ? { sessionId: session.sessionId, details: session.details } : { ok: true },
+      );
       return;
     }
 

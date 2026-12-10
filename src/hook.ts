@@ -25,19 +25,43 @@ interface HookInput {
   tool_name?: string;
   cwd?: string;
   matcher?: string;
+  source?: string;
+  transcript_path?: string;
+  tool_input?: Record<string, unknown>;
 }
 
-const TOOL_MAP: Record<string, { details: string; icon: string; iconText: string }> = {
-  Write: { details: 'Editing a file', icon: 'coding', iconText: 'Writing code' },
-  Edit: { details: 'Editing a file', icon: 'coding', iconText: 'Writing code' },
-  Bash: { details: 'Running a command', icon: 'terminal', iconText: 'Running a command' },
-  Read: { details: 'Reading a file', icon: 'reading', iconText: 'Reading files' },
-  Grep: { details: 'Searching codebase', icon: 'searching', iconText: 'Searching' },
-  Glob: { details: 'Searching codebase', icon: 'searching', iconText: 'Searching' },
-  WebSearch: { details: 'Searching the web', icon: 'searching', iconText: 'Searching' },
-  WebFetch: { details: 'Searching the web', icon: 'searching', iconText: 'Searching' },
-  Task: { details: 'Running a subtask', icon: 'thinking', iconText: 'Thinking...' },
-};
+/** Tool-input fields the daemon uses for step labels. Bash commands are never forwarded. */
+const FORWARDED_TOOL_FIELDS = [
+  'description',
+  'file_path',
+  'notebook_path',
+  'pattern',
+  'query',
+  'url',
+  'subagent_type',
+  'skill',
+  'run_in_background',
+] as const;
+
+export function buildEventPayload(input: HookInput, pid: number) {
+  let toolInput: Record<string, unknown> | null = null;
+  if (input.tool_input && typeof input.tool_input === 'object') {
+    toolInput = {};
+    for (const key of FORWARDED_TOOL_FIELDS) {
+      const value = input.tool_input[key];
+      if (value !== undefined && value !== null && value !== '') toolInput[key] = value;
+    }
+  }
+  return {
+    event: input.hook_event_name,
+    toolName: input.tool_name ?? null,
+    toolInput,
+    transcriptPath: input.transcript_path ?? null,
+    cwd: input.cwd ?? null,
+    source: input.source ?? input.matcher ?? null,
+    pid,
+  };
+}
 
 function readStdin(): Promise<string> {
   return new Promise((resolve) => {
@@ -192,80 +216,15 @@ export async function processHookEvent(raw: string): Promise<void> {
   // Ensure daemon is running (auto-start if needed)
   await ensureDaemon(daemonUrl);
 
-  const cwd = input.cwd ?? '';
+  if (!/^[A-Za-z0-9_-]+$/.test(sessionId)) return;
+
   // process.ppid gives the PID of the shell that spawned this hook process.
   // On both Unix and Windows, Claude Code spawns hooks via a shell, so ppid
   // points back to the Claude Code process (or its immediate shell wrapper).
-  const pid = process.ppid;
-
-  switch (hookEvent) {
-    case 'SessionStart': {
-      const details = input.matcher === 'resume' ? 'Resuming session...' : 'Starting session...';
-      await postJson(`${daemonUrl}/sessions/${sessionId}/start`, {
-        pid,
-        projectPath: cwd,
-      });
-      await postJson(`${daemonUrl}/sessions/${sessionId}/activity`, {
-        details,
-        smallImageKey: 'starting',
-        smallImageText: 'Starting up',
-        priority: 'hook',
-      });
-      break;
-    }
-
-    case 'SessionEnd':
-      await postJson(`${daemonUrl}/sessions/${sessionId}/end`, {});
-      break;
-
-    case 'UserPromptSubmit':
-      await postJson(`${daemonUrl}/sessions/${sessionId}/activity`, {
-        details: 'Thinking...',
-        smallImageKey: 'thinking',
-        smallImageText: 'Thinking...',
-        priority: 'hook',
-      });
-      break;
-
-    case 'PreToolUse': {
-      const toolName = input.tool_name ?? '';
-      const tool = TOOL_MAP[toolName] ?? {
-        details: 'Working...',
-        icon: 'coding',
-        iconText: 'Working',
-      };
-      const details = tool.details.slice(0, 128);
-      await postJson(`${daemonUrl}/sessions/${sessionId}/activity`, {
-        details,
-        smallImageKey: tool.icon,
-        smallImageText: tool.iconText,
-        priority: 'hook',
-      });
-      break;
-    }
-
-    case 'Stop':
-      await postJson(`${daemonUrl}/sessions/${sessionId}/activity`, {
-        details: 'Finished',
-        smallImageKey: 'idle',
-        smallImageText: 'Idle',
-        priority: 'hook',
-      });
-      break;
-
-    case 'Notification':
-      await postJson(`${daemonUrl}/sessions/${sessionId}/activity`, {
-        details: 'Waiting for input',
-        smallImageKey: 'idle',
-        smallImageText: 'Idle',
-        priority: 'hook',
-      });
-      break;
-
-    default:
-      // Unknown event, ignore
-      break;
-  }
+  await postJson(
+    `${daemonUrl}/sessions/${sessionId}/event`,
+    buildEventPayload(input, process.ppid),
+  );
 }
 
 export async function handleHook(): Promise<void> {

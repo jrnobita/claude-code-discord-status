@@ -624,7 +624,10 @@ export function createHookConfig(hookCommand: string) {
     hooks: {
       SessionStart: [syncHook],
       UserPromptSubmit: [asyncHook()],
-      PreToolUse: [asyncHook('Write|Edit|Bash|Read|Grep|Glob|WebSearch|WebFetch|Task')],
+      // Every tool, so the live feed can show MCP tools, agents, skills, etc.
+      PreToolUse: [asyncHook()],
+      SubagentStart: [asyncHook()],
+      SubagentStop: [asyncHook()],
       Stop: [asyncHook()],
       Notification: [asyncHook()],
       SessionEnd: [asyncHook()],

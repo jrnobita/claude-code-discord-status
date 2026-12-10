@@ -124,6 +124,15 @@ All endpoints on `127.0.0.1:{port}`:
 - `POST /sessions/:id/start` — `{ pid, projectPath }` → 201 (or 200 if deduped)
 - `POST /sessions/:id/activity` — `{ details?, smallImageKey?, smallImageText? }`
 - `POST /sessions/:id/end` — Removes session
+- `POST /sessions/:id/event` — Raw hook event `{ event, toolName?, toolInput?, transcriptPath?, cwd?, source?, pid? }`. Auto-registers unknown sessions. This is what the hooks use now.
+- `GET /presence` — The activity last sent to Discord
+
+### Live feed mode (default, `display: "live"`)
+
+- `src/daemon/live.ts` — `describeToolStep()` turns tool events into step labels; `resolveLivePresence()` builds the card (title / rotating tokens · step · context / session timer)
+- `src/daemon/transcript.ts` — `TranscriptReader` tails the session transcript for title, start time, background tasks, tokens and context; scans `subagents/*.meta.json` for running agents
+- `src/daemon/account-usage.ts` — all-time tokens = `~/.claude/stats-cache.json` modelUsage + transcript entries after `lastComputedDate` (counted per entry, like /stats)
+- `display: "classic"` restores the preset-based resolver
 
 ### Config Precedence
 

@@ -24,7 +24,48 @@ export interface Session {
   lastActivityAt: number;
   status: SessionStatus;
   activityCounts: ActivityCounts;
+  /** Session title from the transcript (the name shown in the Claude app), if any */
+  title?: string | null;
+  /** When the current step (details) began — drives the elapsed timer in live mode */
+  stepStartedAt?: number;
+  /** Subagents currently running in this session */
+  agents?: RunningItem[];
+  /** Background tasks (shells/agents started with run_in_background) still running */
+  backgroundTasks?: RunningItem[];
+  /** Token usage and context size read from the transcript */
+  tokenStats?: TokenStats;
 }
+
+export interface TokenStats {
+  /** Tokens burned: input + cache writes + cache reads + output, session plus subagents */
+  tokens: number;
+  /** Prompt size of the latest main-thread request */
+  context: number;
+  /** How many times the conversation was compacted */
+  compactions: number;
+  /** Tokens dropped by compaction so far */
+  compactedTokens: number;
+}
+
+export interface RunningItem {
+  id: string;
+  label: string;
+  kind: 'agent' | 'shell';
+  startedAt: number;
+}
+
+/** Raw lifecycle event forwarded by the hook to POST /sessions/:id/event */
+export interface SessionEventRequest {
+  event: string;
+  toolName?: string | null;
+  toolInput?: Record<string, unknown> | null;
+  transcriptPath?: string | null;
+  cwd?: string | null;
+  source?: string | null;
+  pid?: number;
+}
+
+export type DisplayMode = 'live' | 'classic';
 
 export interface SessionStartRequest {
   pid: number;
@@ -45,6 +86,8 @@ export interface DiscordActivity {
   smallImageKey?: string;
   smallImageText?: string;
   startTimestamp: number;
+  /** What the member list shows: 0 = app name, 1 = state, 2 = details */
+  statusDisplayType?: 0 | 1 | 2;
 }
 
 export interface AppConfig {
@@ -55,6 +98,7 @@ export interface AppConfig {
   removeTimeout: number;
   updateCheck: boolean;
   preset: string;
+  display: DisplayMode;
 }
 
 export interface HealthResponse {

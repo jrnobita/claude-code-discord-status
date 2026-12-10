@@ -283,4 +283,89 @@ describe('SessionRegistry', () => {
       expect(registry.findSessionByProjectPath('/unknown')).toBeUndefined();
     });
   });
+
+  describe('handleEvent', () => {
+    it('ignores events for unknown sessions without cwd/pid', () => {
+      expect(registry.handleEvent('x', { event: 'Stop' })).toBeNull();
+      expect(registry.getSessionCount()).toBe(0);
+    });
+
+    it('registers the session on first event', () => {
+      const session = registry.handleEvent('s1', {
+        event: 'UserPromptSubmit',
+        cwd: '/tmp/proj',
+        pid: process.pid,
+      });
+      expect(session?.projectName).toBe('proj');
+      expect(session?.details).toBe('Thinking...');
+    });
+
+    it('uses tool labels and counts tool activity', () => {
+      registry.startSession('s1', { pid: process.pid, projectPath: '/tmp/p' });
+      const session = registry.handleEvent('s1', {
+        event: 'PreToolUse',
+        toolName: 'Edit',
+        toolInput: { file_path: '/tmp/p/a.ts' },
+      });
+      expect(session?.details).toBe('Editing a.ts');
+      expect(session?.smallImageKey).toBe('coding');
+      expect(session?.activityCounts.edits).toBe(1);
+    });
+
+    it('keeps the current step for bookkeeping tools', () => {
+      registry.startSession('s1', { pid: process.pid, projectPath: '/tmp/p' });
+      registry.handleEvent('s1', {
+        event: 'PreToolUse',
+        toolName: 'Bash',
+        toolInput: { description: 'Build it' },
+      });
+      const session = registry.handleEvent('s1', { event: 'PreToolUse', toolName: 'ToolSearch' });
+      expect(session?.details).toBe('Build it');
+    });
+
+    it('restarts the step timer only when the step changes', () => {
+      vi.useFakeTimers();
+      try {
+        vi.setSystemTime(1_000_000);
+        registry.startSession('s1', { pid: process.pid, projectPath: '/tmp/p' });
+        registry.handleEvent('s1', {
+          event: 'PreToolUse',
+          toolName: 'Read',
+          toolInput: { file_path: 'a' },
+        });
+        vi.setSystemTime(1_005_000);
+        registry.handleEvent('s1', {
+          event: 'PreToolUse',
+          toolName: 'Read',
+          toolInput: { file_path: 'a' },
+        });
+        expect(registry.getSession('s1')?.stepStartedAt).toBe(1_000_000);
+        vi.setSystemTime(1_009_000);
+        registry.handleEvent('s1', {
+          event: 'PreToolUse',
+          toolName: 'Read',
+          toolInput: { file_path: 'b' },
+        });
+        expect(registry.getSession('s1')?.stepStartedAt).toBe(1_009_000);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('does not read transcripts outside the home directory', () => {
+      const session = registry.handleEvent('s1', {
+        event: 'Stop',
+        cwd: '/tmp/p',
+        pid: process.pid,
+        transcriptPath: '/etc/passwd',
+      });
+      expect(session?.title).toBeNull();
+    });
+
+    it('removes the session on SessionEnd', () => {
+      registry.startSession('s1', { pid: process.pid, projectPath: '/tmp/p' });
+      registry.handleEvent('s1', { event: 'SessionEnd' });
+      expect(registry.getSession('s1')).toBeUndefined();
+    });
+  });
 });

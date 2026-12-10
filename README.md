@@ -16,6 +16,48 @@
 
 ---
 
+## This fork: live feed
+
+This fork replaces the rotating jokes with a live view of what Claude Code is doing, for whichever session was active most recently:
+
+```
+ClaudeCode
+Animation history video prompt                  ← the session's title
+Total Tokens Burned: 22.9b (+58.8m)             ← all-time tokens (matches /stats), + this session
+2:05:09                                         ← time since the session started
+```
+
+The second line rotates every 40 seconds:
+
+| View | Example | Shown for |
+| --- | --- | --- |
+| Tokens | `Total Tokens Burned: 22.9b (+58.8m)` | 20s |
+| Live step | `Running a command · 6 agents · 1 background` | 10s |
+| Context | `Context 319.3k · 1.2m incl. 2 compactions` | 10s |
+
+- **Live step**: the Bash description, the file being edited or read, the search, the agent, or the MCP tool. Bash commands themselves are never shown.
+- **Agents and background tasks**: counted on the step line. Hover the large image to see their names.
+- **Tokens**: the all-time total comes from `~/.claude/stats-cache.json` (what `/stats` shows) plus every transcript entry since `/stats` last ran. "+" is this session, including its subagents.
+- **Context**: the size of the latest request, plus everything compaction dropped.
+- **Member list**: shows the session title instead of "ClaudeCode".
+- Hover the small image to see every number spelled out.
+
+Everything is read from Claude Code's own files (session transcripts, `subagents/*.meta.json`, the `/stats` cache), so it also picks up sessions that were already running when the daemon started.
+
+> **Privacy:** your Discord friends can see session titles, Bash step descriptions, file names and search terms. Set `"display": "classic"` in `~/.claude-presence/config.json` (or `CLAUDE_PRESENCE_DISPLAY=classic`) to go back to the original preset messages.
+
+**Install from this fork**
+
+```bash
+git clone https://github.com/jrnobita/claude-code-discord-status.git
+cd claude-code-discord-status
+npm install && npm run build && npm pack
+npm install -g ./claude-code-discord-status-*.tgz
+claude-presence setup
+```
+
+`GET http://127.0.0.1:19452/presence` returns the exact card the daemon last sent to Discord.
+
 ## Preview
 
 <p align="center">

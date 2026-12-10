@@ -35,7 +35,9 @@ describe('createHookConfig', () => {
       hooks: {
         SessionStart: [syncHook],
         UserPromptSubmit: [asyncHook()],
-        PreToolUse: [asyncHook('Write|Edit|Bash|Read|Grep|Glob|WebSearch|WebFetch|Task')],
+        PreToolUse: [asyncHook()],
+        SubagentStart: [asyncHook()],
+        SubagentStop: [asyncHook()],
         Stop: [asyncHook()],
         Notification: [asyncHook()],
         SessionEnd: [asyncHook()],
@@ -45,13 +47,15 @@ describe('createHookConfig', () => {
 
   const HOOK_PATH = '/home/user/.claude-presence/claude-hook.sh';
 
-  it('produces all 6 lifecycle events', () => {
+  it('produces all 8 lifecycle events', () => {
     const config = createHookConfig(HOOK_PATH);
     const events = Object.keys(config.hooks);
     expect(events).toEqual([
       'SessionStart',
       'UserPromptSubmit',
       'PreToolUse',
+      'SubagentStart',
+      'SubagentStop',
       'Stop',
       'Notification',
       'SessionEnd',
@@ -81,10 +85,10 @@ describe('createHookConfig', () => {
     }
   });
 
-  it('PreToolUse has a tool matcher', () => {
+  it('PreToolUse matches every tool', () => {
     const config = createHookConfig(HOOK_PATH);
     const entry = config.hooks.PreToolUse[0];
-    expect(entry.matcher).toBe('Write|Edit|Bash|Read|Grep|Glob|WebSearch|WebFetch|Task');
+    expect(entry).not.toHaveProperty('matcher');
     expect(entry.hooks[0].async).toBe(true);
   });
 

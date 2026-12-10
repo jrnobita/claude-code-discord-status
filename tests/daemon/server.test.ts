@@ -168,6 +168,44 @@ describe('HTTP API', () => {
     });
   });
 
+  describe('POST /sessions/:id/event', () => {
+    it('auto-registers an unknown session and sets the step', async () => {
+      const res = await post('/sessions/ev-1/event', {
+        event: 'PreToolUse',
+        toolName: 'Bash',
+        toolInput: { description: 'Run the tests' },
+        cwd: '/tmp/ev-project',
+        pid: process.pid,
+      });
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.details).toBe('Run the tests');
+    });
+
+    it('ends the session on SessionEnd', async () => {
+      await post('/sessions/ev-2/event', { event: 'Stop', cwd: '/tmp/ev2', pid: process.pid });
+      const res = await post('/sessions/ev-2/event', { event: 'SessionEnd' });
+      expect(res.status).toBe(200);
+      const sessions = (await (await fetch(`${baseUrl}/sessions`)).json()) as Array<{
+        sessionId: string;
+      }>;
+      expect(sessions.find((s) => s.sessionId === 'ev-2')).toBeUndefined();
+    });
+
+    it('rejects an invalid body', async () => {
+      const res = await post('/sessions/ev-3/event', { toolName: 'Bash' });
+      expect(res.status).toBe(400);
+    });
+  });
+
+  describe('GET /presence', () => {
+    it('returns the last activity (null by default)', async () => {
+      const res = await fetch(`${baseUrl}/presence`);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ activity: null });
+    });
+  });
+
   describe('404 for unknown routes', () => {
     it('returns 404', async () => {
       const res = await fetch(`${baseUrl}/unknown`);

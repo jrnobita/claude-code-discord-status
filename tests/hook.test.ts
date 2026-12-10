@@ -73,123 +73,59 @@ describe('processHookEvent', () => {
     expect(fetchCalls).toHaveLength(0);
   });
 
-  it('sends start + activity for SessionStart', async () => {
-    await processHookEvent(makeInput());
+  it('forwards SessionStart as one event with cwd, pid and transcript path', async () => {
+    await processHookEvent(
+      makeInput({
+        transcript_path: '/home/u/.claude/projects/p/test-session.jsonl',
+        source: 'resume',
+      }),
+    );
 
-    expect(fetchCalls).toHaveLength(2);
-    expect(fetchCalls[0].url).toContain('/sessions/test-session/start');
-    expect(fetchCalls[0].body).toMatchObject({ projectPath: '/tmp/project' });
-    expect(fetchCalls[1].url).toContain('/sessions/test-session/activity');
-    expect(fetchCalls[1].body).toMatchObject({
-      details: 'Starting session...',
-      smallImageKey: 'starting',
+    expect(fetchCalls).toHaveLength(1);
+    expect(fetchCalls[0].url).toContain('/sessions/test-session/event');
+    expect(fetchCalls[0].body).toMatchObject({
+      event: 'SessionStart',
+      cwd: '/tmp/project',
+      transcriptPath: '/home/u/.claude/projects/p/test-session.jsonl',
+      source: 'resume',
+      pid: process.ppid,
     });
   });
 
-  it('sends resume message for SessionStart with resume matcher', async () => {
-    await processHookEvent(makeInput({ matcher: 'resume' }));
-
-    expect(fetchCalls[1].body).toMatchObject({
-      details: 'Resuming session...',
-    });
-  });
-
-  it('sends end for SessionEnd', async () => {
+  it('forwards SessionEnd as an event', async () => {
     await processHookEvent(makeInput({ hook_event_name: 'SessionEnd' }));
-
     expect(fetchCalls).toHaveLength(1);
-    expect(fetchCalls[0].url).toContain('/sessions/test-session/end');
+    expect(fetchCalls[0].url).toContain('/sessions/test-session/event');
+    expect(fetchCalls[0].body).toMatchObject({ event: 'SessionEnd' });
   });
 
-  it('sends thinking for UserPromptSubmit', async () => {
-    await processHookEvent(makeInput({ hook_event_name: 'UserPromptSubmit' }));
+  it('forwards only label fields from tool_input, never the Bash command', async () => {
+    await processHookEvent(
+      makeInput({
+        hook_event_name: 'PreToolUse',
+        tool_name: 'Bash',
+        tool_input: {
+          command: 'export SECRET=hunter2 && deploy',
+          description: 'Deploy the app',
+          run_in_background: true,
+          timeout: 1000,
+        },
+      }),
+    );
 
-    expect(fetchCalls).toHaveLength(1);
-    expect(fetchCalls[0].body).toMatchObject({
-      details: 'Thinking...',
-      smallImageKey: 'thinking',
-    });
+    const body = fetchCalls[0].body as { toolName: string; toolInput: Record<string, unknown> };
+    expect(body.toolName).toBe('Bash');
+    expect(body.toolInput).toEqual({ description: 'Deploy the app', run_in_background: true });
+    expect(JSON.stringify(body)).not.toContain('hunter2');
   });
 
-  it('maps known tool to correct icon for PreToolUse', async () => {
-    await processHookEvent(makeInput({ hook_event_name: 'PreToolUse', tool_name: 'Bash' }));
-
-    expect(fetchCalls).toHaveLength(1);
-    expect(fetchCalls[0].body).toMatchObject({
-      details: 'Running a command',
-      smallImageKey: 'terminal',
-    });
-  });
-
-  it('uses fallback for unknown tool in PreToolUse', async () => {
-    await processHookEvent(makeInput({ hook_event_name: 'PreToolUse', tool_name: 'UnknownTool' }));
-
-    expect(fetchCalls).toHaveLength(1);
-    expect(fetchCalls[0].body).toMatchObject({
-      details: 'Working...',
-      smallImageKey: 'coding',
-    });
-  });
-
-  it('maps Write tool to coding icon', async () => {
-    await processHookEvent(makeInput({ hook_event_name: 'PreToolUse', tool_name: 'Write' }));
-
-    expect(fetchCalls[0].body).toMatchObject({
-      details: 'Editing a file',
-      smallImageKey: 'coding',
-    });
-  });
-
-  it('maps Read tool to reading icon', async () => {
-    await processHookEvent(makeInput({ hook_event_name: 'PreToolUse', tool_name: 'Read' }));
-
-    expect(fetchCalls[0].body).toMatchObject({
-      details: 'Reading a file',
-      smallImageKey: 'reading',
-    });
-  });
-
-  it('maps Grep tool to searching icon', async () => {
-    await processHookEvent(makeInput({ hook_event_name: 'PreToolUse', tool_name: 'Grep' }));
-
-    expect(fetchCalls[0].body).toMatchObject({
-      details: 'Searching codebase',
-      smallImageKey: 'searching',
-    });
-  });
-
-  it('maps Task tool to thinking icon', async () => {
-    await processHookEvent(makeInput({ hook_event_name: 'PreToolUse', tool_name: 'Task' }));
-
-    expect(fetchCalls[0].body).toMatchObject({
-      details: 'Running a subtask',
-      smallImageKey: 'thinking',
-    });
-  });
-
-  it('sends idle for Stop', async () => {
+  it('sends toolInput null when the event has no tool input', async () => {
     await processHookEvent(makeInput({ hook_event_name: 'Stop' }));
-
-    expect(fetchCalls).toHaveLength(1);
-    expect(fetchCalls[0].body).toMatchObject({
-      details: 'Finished',
-      smallImageKey: 'idle',
-    });
+    expect(fetchCalls[0].body).toMatchObject({ event: 'Stop', toolName: null, toolInput: null });
   });
 
-  it('sends idle for Notification', async () => {
-    await processHookEvent(makeInput({ hook_event_name: 'Notification' }));
-
-    expect(fetchCalls).toHaveLength(1);
-    expect(fetchCalls[0].body).toMatchObject({
-      details: 'Waiting for input',
-      smallImageKey: 'idle',
-    });
-  });
-
-  it('ignores unknown event types', async () => {
-    await processHookEvent(makeInput({ hook_event_name: 'SomeNewEvent' }));
-
+  it('ignores session ids that are not URL-safe', async () => {
+    await processHookEvent(makeInput({ session_id: '../../health' }));
     expect(fetchCalls).toHaveLength(0);
   });
 });
