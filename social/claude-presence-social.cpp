@@ -9,7 +9,9 @@
 //      UpdateRichPresence (and clears it when there is no card).
 //
 // Config (env wins over ~/.claude-presence/config.json):
-//   CLAUDE_PRESENCE_SOCIAL_APP_ID / "socialAppId"   your Discord application id (required)
+//   CLAUDE_PRESENCE_SOCIAL_APP_ID / "socialAppId"   Discord application id (default: the
+//                                                   project's "Claude Code" app, so users only
+//                                                   have to click Authorize)
 //   CLAUDE_PRESENCE_PORT          / "daemonPort"    daemon port (default 19452)
 //
 // Flags: --login (force a fresh browser authorization), --logout (delete saved tokens)
@@ -285,8 +287,11 @@ std::string jsonEscape(const std::string& s) {
 // ---------------------------------------------------------------------------
 // Config and tokens
 
+// The project's public "Claude Code" Discord app (public client, PKCE, presence scopes only)
+constexpr uint64_t kDefaultAppId = 1580649677081018501ULL;
+
 struct Config {
-  uint64_t appId = 0;
+  uint64_t appId = kDefaultAppId;
   int port = 19452;
 };
 

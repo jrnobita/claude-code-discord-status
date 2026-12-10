@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the Social SDK bridge, installs it to ~/.claude-presence/social and
 # registers a login agent so it starts on boot and restarts if it exits.
-#   social/install.sh <discord-application-id>
+#   social/install.sh [discord-application-id]   (default: the project's Claude Code app)
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -24,8 +24,6 @@ path, app_id = sys.argv[1], sys.argv[2]
 c = json.load(open(path))
 if app_id:
     c["socialAppId"] = app_id
-if not c.get("socialAppId"):
-    sys.exit("Pass your Discord application id: social/install.sh <id>")
 c["discordRpc"] = False
 json.dump(c, open(path, "w"), indent=2)
 open(path, "a").write("\n")

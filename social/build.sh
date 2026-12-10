@@ -17,16 +17,19 @@ case "$(uname)" in
     LIB=libdiscord_partner_sdk.dylib
     RPATH='-Wl,-rpath,@executable_path'
     CXX="${CXX:-clang++}"
+    # Universal (Apple Silicon + Intel), same floor as the SDK
+    ARCH_FLAGS=(-arch arm64 -arch x86_64 -mmacosx-version-min=12.0)
     ;;
   *)
     LIB=libdiscord_partner_sdk.so
     RPATH='-Wl,-rpath,$ORIGIN'
     CXX="${CXX:-g++}"
+    ARCH_FLAGS=()
     ;;
 esac
 
 mkdir -p build
-"$CXX" -std=c++20 -O2 -I"$SDK/include" claude-presence-social.cpp \
+"$CXX" -std=c++20 -O2 "${ARCH_FLAGS[@]}" -I"$SDK/include" claude-presence-social.cpp \
   -L"$SDK/lib/release" -ldiscord_partner_sdk "$RPATH" \
   -o build/claude-presence-social
 cp "$SDK/lib/release/$LIB" build/
